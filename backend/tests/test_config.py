@@ -1,3 +1,5 @@
+import pytest
+
 from decimal import Decimal
 
 from mytrader.config import load_settings
@@ -24,3 +26,30 @@ def test_yaml_overrides_default(tmp_path):
     p = tmp_path / "config.yaml"
     p.write_text("goals:\n  daily_pct: 1.5\n")
     assert load_settings(p).goals.daily_pct == Decimal("1.5")
+
+
+def test_env_overrides_yaml(tmp_path, monkeypatch):
+    p = tmp_path / "config.yaml"
+    p.write_text("database_url: sqlite:///from_yaml.db\n")
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///from_env.db")
+    assert load_settings(p).database_url == "sqlite:///from_env.db"
+
+
+def test_secrets_from_env_and_dotenv(tmp_path, monkeypatch):
+    from mytrader import config
+
+    monkeypatch.setenv("ALPACA_API_KEY", "k-env")
+    env = tmp_path / "x.env"
+    env.write_text("NTFY_TOPIC=topic-file\n")
+    monkeypatch.setattr(config, "ENV_FILE", env)
+    s = load_settings(None)
+    assert s.alpaca_api_key == "k-env"
+    assert s.ntfy_topic == "topic-file"
+
+
+@pytest.mark.parametrize("key", ["alpaca_api_key", "alpaca_api_secret", "ntfy_topic"])
+def test_yaml_rejects_secrets(tmp_path, key):
+    p = tmp_path / "config.yaml"
+    p.write_text(f"{key}: nope\n")
+    with pytest.raises(ValueError, match="secrets must live in .env"):
+        load_settings(p)

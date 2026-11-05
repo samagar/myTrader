@@ -3,10 +3,12 @@ from pathlib import Path
 
 import yaml
 from pydantic import BaseModel
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yaml"
+ENV_FILE = REPO_ROOT / ".env"
+SECRET_KEYS = ("alpaca_api_key", "alpaca_api_secret", "ntfy_topic")
 
 
 class Goals(BaseModel):
@@ -42,8 +44,20 @@ class Server(BaseModel):
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=REPO_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore"
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # Highest priority first: environment > .env > config.yaml (init kwargs) > defaults.
+        return (env_settings, dotenv_settings, init_settings)
 
     goals: Goals = Goals()
     risk: Risk = Risk()
@@ -60,9 +74,14 @@ class Settings(BaseSettings):
 
 
 def load_settings(path: Path | None = None) -> Settings:
-    """Defaults < config.yaml (path, or repo-root config.yaml if present); secrets from .env."""
+    """Defaults < config.yaml < .env < environment. Secrets are allowed only in .env/environment."""
     data: dict = {}
     cfg = Path(path) if path is not None else DEFAULT_CONFIG_PATH
     if cfg.is_file():
         data = yaml.safe_load(cfg.read_text()) or {}
-    return Settings(**data)
+    found = sorted(k for k in data if str(k).lower() in SECRET_KEYS)
+    if found:
+        raise ValueError(
+            f"{cfg}: secrets must live in .env, not config.yaml; remove: {', '.join(found)}"
+        )
+    return Settings(_env_file=ENV_FILE, **data)
