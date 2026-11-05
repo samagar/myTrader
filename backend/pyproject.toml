@@ -3,7 +3,10 @@ name = "mytrader"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+  "alpaca-py",
   "fastapi",
+  "keyring",
+  "mcp",
   "pydantic-settings",
   "pyyaml",
   "sqlalchemy",

@@ -269,7 +269,7 @@ Each phase gets its own implementation plan.
 
 ## 17. Open items
 
-- Confirm a custom MCP client may connect to Robinhood's Trading MCP (Phase 1 spike).
+- Confirm a custom MCP client may connect to Robinhood's Trading MCP (Phase 1 spike). Terms read 2026-11-05: no stated limit, localhost clients named; live connection test pending. See docs/spikes/2026-phase-1-connections.md.
 - Confirm the Alpaca free plan serves SIP historical bars older than 15 minutes (Phase 1).
-- Confirm current Alpaca full-market (SIP) plan price before any upgrade.
+- Confirm current Alpaca full-market (SIP) plan price before any upgrade. Alpaca's data page showed Algo Trader Plus at $99/mo on 2026-11-05.
 - Confirm whether Alpaca News and Finnhub free tiers cover the needed volume once running.
