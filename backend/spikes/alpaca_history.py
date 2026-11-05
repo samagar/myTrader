@@ -6,6 +6,7 @@ only; read-only.
 """
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 from datetime import datetime, timedelta, timezone
@@ -48,31 +49,79 @@ def bars_check(client, feed, minutes_ago: int) -> tuple[bool, str]:
         return False, f"{type(exc).__name__}: {str(exc)[:160]}"
 
 
-def stream_check(key: str, secret: str, feed) -> tuple[bool, str]:
+class _LogCatcher(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.errors: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # Library error text only (no keys are ever logged by alpaca-py).
+        self.errors.append(record.getMessage()[:120])
+
+
+def stream_check(key: str, secret: str, feed, wait_s: float = 10.0) -> tuple[bool, str]:
+    """YES only if the server confirms a subscription or sends data; bad keys or a rejected
+    feed give NO. The stream is fully stopped (thread joined) before returning."""
     from alpaca.data.live import StockDataStream
 
-    stream = StockDataStream(key, secret, feed=feed)
-    err: list[str] = []
+    seen: dict[str, object] = {"confirmed": False, "data": False, "error": None}
+    done = threading.Event()
+
+    class Probe(StockDataStream):
+        async def _dispatch(self, msg):  # type: ignore[override]
+            t = msg.get("T")
+            if t == "subscription":
+                seen["confirmed"] = True
+                done.set()
+            elif t == "error":
+                seen["error"] = str(msg.get("msg", "error"))[:100]
+                done.set()
+            elif t in ("b", "d", "u"):
+                seen["data"] = True
+                done.set()
+            await super()._dispatch(msg)
+
+    catcher = _LogCatcher()
+    alog = logging.getLogger("alpaca")
+    alog.addHandler(catcher)
+    stream = Probe(key, secret, feed=feed)
 
     async def handler(_bar) -> None:
         pass
 
     stream.subscribe_bars(handler, "SPY")
+    crash: list[str] = []
 
     def target() -> None:
         try:
             stream.run()
         except Exception as exc:
-            err.append(f"{type(exc).__name__}: {str(exc)[:120]}")
+            crash.append(type(exc).__name__)
+            done.set()
 
     t = threading.Thread(target=target, daemon=True)
     t.start()
-    t.join(8)
-    try:
-        stream.stop()
-    except Exception:
-        pass
-    return (not err), (err[0] if err else "connected and subscribed with no error within 8s")
+    done.wait(wait_s)
+    # Stop, and wait until the thread has really ended before anything else starts.
+    for _ in range(3):
+        try:
+            stream.stop()
+        except Exception:
+            pass
+        t.join(10)
+        if not t.is_alive():
+            break
+    alog.removeHandler(catcher)
+    if t.is_alive():
+        raise SystemExit("A stream thread would not stop; aborting so streams don't overlap.")
+    if seen["error"]:
+        return False, f"server error: {seen['error']}"
+    if crash:
+        return False, f"stream failed ({crash[0]})"
+    if seen["confirmed"] or seen["data"]:
+        return True, "subscription confirmed" if seen["confirmed"] else "market data received"
+    why = catcher.errors[0] if catcher.errors else "no confirmation or data within the wait"
+    return False, why
 
 
 def main() -> int:
@@ -93,9 +142,7 @@ def main() -> int:
     print(f"{yn(ok):4} Live stream on iex: {detail}")
     ok, detail = stream_check(key, secret, DataFeed.SIP)
     print(f"{yn(ok):4} Live stream on sip: {detail}")
-    print("\nNote: if markets are closed, 'no bars' can mean closed, not blocked; "
-          "rerun during US market hours. The SIP stream may be rejected asynchronously "
-          "(logged, not raised), so treat that line as indicative only.")
+    print("\nNote: if markets are closed, 'no bars' can mean closed, not blocked; rerun in US market hours.")
     print("Full-market plan price: not available via API; read it at https://alpaca.markets/data")
     return 0
 

@@ -34,7 +34,7 @@ Pending the user's run. The script prints `expires_in` and whether a refresh tok
 
 ## 4. Response shapes
 
-Pending the user's run. Redacted fixtures land in `backend/tests/fixtures/robinhood/`; value-free shapes and timings land in `_run_summary.json` beside them.
+Pending the user's run. The script writes no fixtures. Raw responses stay in the git-ignored `data/spike/robinhood/` (never commit or paste them). Value-free shapes, timings, token lifetime and granted scope names go to `data/spike/robinhood/_shapes.json`, which is safe to share. Task 4 builds synthetic fixtures from those shapes.
 
 ## 5. Rate limits and timing
 
@@ -48,8 +48,9 @@ Pending the user's run. Reference from https://alpaca.markets/data on 2026-11-05
 
 ```
 cd backend
-.venv/bin/python -m spikes.robinhood_connect     # opens your browser; Keychain stores tokens
+.venv/bin/python -m spikes.robinhood_connect     # lists requested scopes; type yes to open your browser
 .venv/bin/python -m spikes.alpaca_history        # needs ALPACA_API_KEY/SECRET in repo-root .env
-grep -rE '[0-9]{8,}' tests/fixtures/robinhood    # expect no output
 .venv/bin/python -m spikes.robinhood_connect --forget   # optional: remove stored tokens
 ```
+
+Raw Robinhood responses are written to `data/spike/robinhood/` (dir 0700, files 0600, git-ignored; the script refuses to write if the path is not ignored). Never paste raw files into chat. Only `_shapes.json` is meant to be shared. Read the scope list before typing `yes`; if it includes anything about trading or writing, say no and report it.
