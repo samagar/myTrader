@@ -80,10 +80,13 @@ async def test_explicit_non_read_only_is_refused():
 
 def test_account_param_exact_match_only():
     sch = {"properties": {"account_number_filter": {}}, "required": ["account_number_filter"]}
-    assert rc.plan_calls(sch, ["1"])[0] == []
+    assert rc.plan_calls(sch, {"account_number": ["1"], "account_id": []})[0] == []
     sch2 = {"properties": {"account_id": {}}, "required": ["account_id"]}
-    assert rc.plan_calls(sch2, ["1", "2"])[0] == [{"account_id": "1"}, {"account_id": "2"}]
-    assert rc.plan_calls(sch2, [])[0] == []
+    ids = {"account_number": ["N1"], "account_id": ["1", "2"]}
+    assert rc.plan_calls(sch2, ids)[0] == [{"account_id": "1"}, {"account_id": "2"}]
+    assert rc.plan_calls(sch2, {"account_number": ["N1"], "account_id": []})[0] == []  # no cross-use
+    payload = {"a": [{"account_number": "N1", "account_id": "9"}]}
+    assert rc.extract_account_ids(payload) == {"account_number": ["N1"], "account_id": ["9"]}
 
 
 def test_refuses_to_write_when_not_ignored(tmp_path, monkeypatch):
@@ -104,3 +107,48 @@ def test_scope_confirmation():
     assert rc.confirm_scopes(url, ask=lambda _: "yes") is True
     assert rc.confirm_scopes(url, ask=lambda _: "y") is False
     assert rc.confirm_scopes(url, ask=lambda _: "") is False
+
+
+@pytest.mark.parametrize("scope", ["trading", "mcp:trading", "trading:execute", "orders", "transfer"])
+def test_risky_scope_is_flagged(scope, capsys):
+    rc.confirm_scopes(f"https://x/authorize?scope={scope}", ask=lambda _: "no")
+    assert "WARNING" in capsys.readouterr().out
+
+
+def test_read_scope_not_flagged(capsys):
+    rc.confirm_scopes("https://x/authorize?scope=read+accounts", ask=lambda _: "no")
+    assert "WARNING" not in capsys.readouterr().out
+
+
+async def test_reused_tokens_populate_granted_scopes(monkeypatch):
+    from mcp.shared.auth import OAuthToken
+
+    st = rc.KeyringStorage()
+    raw = OAuthToken(access_token="x", refresh_token="r", scope="read accounts").model_dump_json()
+    monkeypatch.setattr(st, "_get", lambda k: raw)
+    tok = await st.get_tokens()
+    assert tok is not None
+    assert st.granted_scopes == ["read", "accounts"]
+    assert st.has_refresh_token is True and st.tokens_reused is True
+
+
+async def test_client_info_for_other_port_is_dropped(monkeypatch):
+    from mcp.shared.auth import OAuthClientInformationFull
+
+    st = rc.KeyringStorage()
+    st.redirect_uri = "http://127.0.0.1:5555/callback"
+    raw = OAuthClientInformationFull(client_id="c", redirect_uris=["http://127.0.0.1:1111/callback"]).model_dump_json()
+    monkeypatch.setattr(st, "_get", lambda k: raw)
+    assert await st.get_client_info() is None
+    st.redirect_uri = "http://127.0.0.1:1111/callback"
+    assert await st.get_client_info() is not None
+
+
+async def test_redirect_handler_resets_callback_state_and_prints_url(monkeypatch, capsys):
+    rc._Callback.params = {"code": "old"}
+    rc._Callback.done.set()
+    monkeypatch.setattr(rc, "confirm_scopes", lambda url: True)
+    monkeypatch.setattr(rc.webbrowser, "open", lambda url: False)
+    await rc.redirect_handler("https://x/authorize?scope=read")
+    assert rc._Callback.params == {} and not rc._Callback.done.is_set()
+    assert "https://x/authorize?scope=read" in capsys.readouterr().out

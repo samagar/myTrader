@@ -30,10 +30,8 @@ from spikes.shape import shape
 SERVER_URL = "https://agent.robinhood.com/mcp/trading"
 ALLOWED_TOOLS = ("get_accounts", "get_portfolio", "get_equity_positions", "get_realized_pnl")
 ACCOUNT_PARAMS = ("account_number", "account_id")  # exact names only
-RISKY_SCOPE_WORDS = ("trade", "order", "write", "transfer")
+RISKY_SCOPE_WORDS = ("trad", "order", "write", "transfer")  # "trad" matches trade/trading
 KEYRING_SERVICE = "mytrader.robinhood.mcp"
-CALLBACK_PORT = 8765
-REDIRECT_URI = f"http://localhost:{CALLBACK_PORT}/callback"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = REPO_ROOT / "data" / "spike" / "robinhood"
 
@@ -80,16 +78,16 @@ class ReadOnlyClient:
         return await self._session.call_tool(name, arguments or {})
 
 
-def extract_account_ids(payload: Any) -> list[str]:
-    """Real account identifiers (exact key match) as a plain, de-duplicated list."""
-    found: list[str] = []
+def extract_account_ids(payload: Any) -> dict[str, list[str]]:
+    """Real account identifiers, kept separate per parameter name (exact key match)."""
+    found: dict[str, list[str]] = {p: [] for p in ACCOUNT_PARAMS}
 
     def walk(o: Any) -> None:
         if isinstance(o, dict):
             for k, v in o.items():
                 if k in ACCOUNT_PARAMS and isinstance(v, (str, int)) and not isinstance(v, bool):
-                    if str(v) not in found:
-                        found.append(str(v))
+                    if str(v) not in found[k]:
+                        found[k].append(str(v))
                 else:
                     walk(v)
         elif isinstance(o, list):
@@ -105,7 +103,7 @@ def extract_account_ids(payload: Any) -> list[str]:
     return found
 
 
-def plan_calls(schema: dict, account_ids: list[str]) -> tuple[list[dict], str | None]:
+def plan_calls(schema: dict, account_ids: dict[str, list[str]]) -> tuple[list[dict], str | None]:
     """Argument sets to call with, or ([], reason) when a required parameter can't be filled."""
     props = schema.get("properties") or {}
     required = list(schema.get("required") or [])
@@ -115,10 +113,11 @@ def plan_calls(schema: dict, account_ids: list[str]) -> tuple[list[dict], str | 
             return [], f"required parameter {p!r} cannot be filled"
     if acct_param is None:
         return [{}], None
-    if account_ids:
-        return [{acct_param: a} for a in account_ids], None
+    ids = account_ids.get(acct_param) or []
+    if ids:
+        return [{acct_param: a} for a in ids], None
     if acct_param in required:
-        return [], f"required {acct_param!r} but no account ids from get_accounts"
+        return [], f"required {acct_param!r} but get_accounts returned no such id"
     return [{}], None
 
 
@@ -135,7 +134,7 @@ async def collect_all(session: Any, storage: Any = None) -> dict[str, Any]:
     summary["server_tool_names"] = names
     tools = {t.name: t for t in listed}
     client = ReadOnlyClient(session, tools)
-    account_ids: list[str] = []
+    account_ids: dict[str, list[str]] = {p: [] for p in ACCOUNT_PARAMS}
     for tool in ALLOWED_TOOLS:
         if tool not in tools:
             print(f"  {tool}: not offered, skipped")
@@ -167,7 +166,7 @@ async def collect_all(session: Any, storage: Any = None) -> dict[str, Any]:
             "shape": shape(raw),
         }
         print(f"  {tool}: {'ERROR' if errored else 'ok'} in {timings}s")
-    print(f"Accounts seen: {len(account_ids)}")
+    print("Account ids seen:", {k: len(v) for k, v in account_ids.items()})
     return summary
 
 
@@ -179,6 +178,7 @@ async def run(args: argparse.Namespace | None = None, *, connect: Callable | Non
     summary["token_expires_in_s"] = storage.last_expires_in
     summary["refresh_token_issued"] = storage.has_refresh_token
     summary["granted_scopes"] = storage.granted_scopes
+    summary["tokens_reused_from_keychain"] = storage.tokens_reused
     print("Token lifetime (expires_in s):", storage.last_expires_in, "| refresh token:", storage.has_refresh_token)
     print("Granted scopes:", storage.granted_scopes)
     p = write_private("_shapes.json", summary)
@@ -195,6 +195,8 @@ class KeyringStorage:
         self.last_expires_in: int | None = None
         self.has_refresh_token: bool | None = None
         self.granted_scopes: list[str] | None = None
+        self.tokens_reused = False
+        self.redirect_uri: str | None = None
 
     def _get(self, key: str) -> str | None:
         import keyring
@@ -204,7 +206,12 @@ class KeyringStorage:
         from mcp.shared.auth import OAuthToken
         try:
             raw = self._get("tokens")
-            return OAuthToken.model_validate_json(raw) if raw else None
+            tok = OAuthToken.model_validate_json(raw) if raw else None
+            if tok is not None:
+                self.tokens_reused = True
+                self.granted_scopes = tok.scope.split() if tok.scope else []
+                self.has_refresh_token = bool(tok.refresh_token)
+            return tok
         except Exception as exc:  # message could echo token material: name only
             print(f"Stored tokens unreadable ({type(exc).__name__}); will sign in again.")
             return None
@@ -220,7 +227,11 @@ class KeyringStorage:
         from mcp.shared.auth import OAuthClientInformationFull
         try:
             raw = self._get("client_info")
-            return OAuthClientInformationFull.model_validate_json(raw) if raw else None
+            info = OAuthClientInformationFull.model_validate_json(raw) if raw else None
+            if info is not None and self.redirect_uri:
+                if self.redirect_uri not in [str(u) for u in (info.redirect_uris or [])]:
+                    return None  # registered for another callback port: register again
+            return info
         except Exception as exc:
             print(f"Stored client info unreadable ({type(exc).__name__}); will re-register.")
             return None
@@ -275,9 +286,12 @@ async def redirect_handler(url: str) -> None:
     ok = await loop.run_in_executor(None, confirm_scopes, url)
     if not ok:
         raise PermissionError("Scope confirmation declined; stopping before sign-in.")
+    _Callback.params = {}
+    _Callback.done.clear()
     print("Opening your browser for Robinhood sign-in...")
     if not webbrowser.open(url):
-        print("Could not open a browser; open the sign-in page manually from the authorization URL.")
+        print("Could not open a browser. Open this one-time sign-in link yourself:")
+        print(url)
 
 
 async def callback_handler():
@@ -299,9 +313,12 @@ async def default_connect(storage: KeyringStorage):
     from mcp.client.streamable_http import streamable_http_client
     from mcp.shared.auth import OAuthClientMetadata
 
+    server = HTTPServer(("127.0.0.1", 0), _Callback)  # port 0: the OS picks a free port
+    redirect_uri = f"http://127.0.0.1:{server.server_address[1]}/callback"
+    storage.redirect_uri = redirect_uri
     metadata = OAuthClientMetadata(
         client_name="myTrader local dashboard",
-        redirect_uris=[REDIRECT_URI],
+        redirect_uris=[redirect_uri],
         grant_types=["authorization_code", "refresh_token"],
         response_types=["code"],
         token_endpoint_auth_method="none",
@@ -310,7 +327,6 @@ async def default_connect(storage: KeyringStorage):
         server_url=SERVER_URL, client_metadata=metadata, storage=storage,
         redirect_handler=redirect_handler, callback_handler=callback_handler,
     )
-    server = HTTPServer(("127.0.0.1", CALLBACK_PORT), _Callback)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         async with httpx2.AsyncClient(auth=provider, timeout=httpx2.Timeout(30, read=300)) as client:

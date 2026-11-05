@@ -1,8 +1,9 @@
 """Value-free schema of a JSON-like value. Pure; no I/O.
 
-Keeps field names that are part of the response schema, but never values. Dict keys that
-look like data (contain a digit, ticker-like all caps, UUID-like, or contain spaces/@)
-are collapsed to "<key>" so account numbers, symbols and names cannot leak through keys.
+Dict keys are ALLOWLISTED: a key survives only if it is lowercase-first snake_case or
+camelCase made solely of words in KNOWN_WORDS. Everything else (names, tickers, account
+numbers, anything with digits, punctuation or capitals first) becomes "<key>". Over-collapsing
+is fine; raw local files remain available to the human. Values are never kept.
 """
 from __future__ import annotations
 
@@ -11,18 +12,27 @@ import re
 from typing import Any
 
 DYNAMIC_KEY = "<key>"
-_UUID = re.compile(r"^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$")
-_TICKER = re.compile(r"^[A-Z][A-Z.\-]{0,9}$")
+KNOWN_WORDS = frozenset("""
+account accounts acct number numbers no id ids type types kind name status state balance balances
+buying power equity value values total cash portfolio position positions quantity qty price prices
+cost average avg market day days change percent pct pnl realized unrealized profit loss gain gains
+symbol symbols currency amount amounts date dates time times created updated at since from to until
+start end period range content text structured is error errors result results data list holdings
+holding shares share open close high low volume margin brokerage individual instrument instruments
+side description message code owner email phone address meta annotations title tax lot lots basis
+fee fees interest dividend dividends limits available withdrawable settled
+unsettled mode level scope scopes url uri version count
+page next previous cursor offset size currency usd long short
+""".split())
+_FIELD_RE = re.compile(r"^[a-z][a-zA-Z_]*$")
 
 
 def is_dynamic_key(key: object) -> bool:
     k = str(key)
-    return bool(
-        any(c.isdigit() for c in k)
-        or _UUID.match(k)
-        or _TICKER.match(k)
-        or any(c in k for c in " @/\\")
-    )
+    if not _FIELD_RE.match(k):
+        return True
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", k).lower().split("_")
+    return not words or any(w not in KNOWN_WORDS for w in words)
 
 
 def _bucket(n: int) -> str:
