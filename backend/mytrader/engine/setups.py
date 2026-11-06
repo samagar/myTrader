@@ -33,6 +33,7 @@ BASE_MIN_VOLUME_MULT = Decimal("1.5")
 RVOL_MIN_SESSIONS = 5  # fewer prior sessions than this and rvol is unknown
 RVOL_MAX_SESSIONS = 20
 ATR_PERIOD = 14
+SESSION_MINUTES = 390
 MINUTE = timedelta(minutes=1)
 FRESH = timedelta(minutes=2)  # the last visible bar may be at most this old
 
@@ -186,6 +187,20 @@ def build_context(
     )
 
 
+def session_volume_curve(bars: list[Bar]) -> dict[int, int]:
+    """One session's VolumeHistory entry: cumulative volume at every minute of a full session,
+    carried across minutes with no bar, so a quiet minute doesn't drop out of the comparison."""
+    by_minute: dict[int, int] = {}
+    for b in bars:
+        minute = _minute_offset(b.ts)
+        by_minute[minute] = by_minute.get(minute, 0) + b.volume
+    curve, total = {}, 0
+    for minute in range(SESSION_MINUTES):
+        total += by_minute.get(minute, 0)
+        curve[minute] = total
+    return curve
+
+
 # --- opening range breakout -------------------------------------------------------------
 
 
@@ -332,6 +347,29 @@ def base_breakout_long(ctx: MarketContext) -> Trigger | None:
 
 def base_breakdown_short(ctx: MarketContext) -> Trigger | None:
     return _base(ctx, "short")
+
+
+def first_trigger_bar(setup: str, ctx: MarketContext) -> int | None:
+    """Index in ctx.bars_1m of the first bar satisfying an intraday setup's rule, for a whole
+    session at once. A backtest shortcut: the caller still confirms through SETUPS at that bar."""
+    side = "long" if setup.endswith("long") else "short"
+    bars, vwaps, rvols = ctx.bars_1m, ctx.vwaps, ctx.rvols
+    if not bars:
+        return None
+    if setup.startswith("orb"):
+        rng = opening_range(bars, ORB_MINUTES)
+        if rng is None:
+            return None
+        start = bars[0].ts.astimezone(NY).replace(hour=OPEN.hour, minute=OPEN.minute, second=0, microsecond=0)
+        hits = (i for i in range(len(bars)) if _orb_ok(bars[i], vwaps[i], rvols[i], rng, side, start))
+    else:
+        hits = (i for i in range(len(bars)) if _vwap_ok(bars, vwaps, rvols, i, side))
+    return next(hits, None)
+
+
+def base_candidate(daily: list[Bar], side: str) -> bool:
+    """Does the last daily bar break a tight base? A cheap pre-check for the backtester."""
+    return _base_passes(daily, side) is not None
 
 
 SETUPS: dict[str, Callable[[MarketContext], Trigger | None]] = {
