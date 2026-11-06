@@ -7,6 +7,7 @@ const settings = {
   goals: { daily_pct: "2", weekly_pct: "10", monthly_pct: "40" },
   risk: { daily_loss_limit_pct: "1", pdt_warn_equity: "27500" },
   alerts: { max_per_hour: 6, cooldown_minutes: 30, quiet_start: null, quiet_end: null },
+  signals: { paper_mode: true },
   ai: { monthly_budget_usd: "20", warn_pct: 80, pause_pct: 100, prices: {} },
 };
 const usage = (over = {}) => ({
@@ -140,5 +141,26 @@ describe("data sources and safeguards", () => {
     expect(note).toHaveTextContent(/\$0/);
     expect(note).toHaveTextContent(/trade approvals/i);
     expect(note).toHaveTextContent(/disconnect in the Robinhood app/i);
+  });
+});
+
+
+describe("paper mode", () => {
+  const settings = {
+    goals: { daily_pct: "2", weekly_pct: "10", monthly_pct: "40" },
+    risk: { daily_loss_limit_pct: "1", pdt_warn_equity: "27500" },
+    alerts: { max_per_hour: 6, cooldown_minutes: 30, quiet_start: null, quiet_end: null },
+    signals: { paper_mode: true },
+    ai: { monthly_budget_usd: "20", warn_pct: 80, pause_pct: 100 },
+  };
+
+  test("leaving paper mode needs a confirmation", async () => {
+    const stub = stubFetch({ "/api/settings": settings });
+    vi.stubGlobal("fetch", stub.fn);
+    vi.stubGlobal("confirm", () => false);
+    render(<Settings live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to real signals" }));
+    expect(stub.calls.some((c) => c.init?.method === "PATCH")).toBe(false);
+    vi.unstubAllGlobals();
   });
 });

@@ -3,9 +3,12 @@ import type { LiveMessage, LiveState } from "./types";
 
 const FIRST_DELAY_MS = 1000;
 const MAX_DELAY_MS = 30000;
-const TYPES = ["portfolio", "goals", "regime", "status"];
+const TYPES = ["portfolio", "goals", "regime", "status", "signals", "guard", "in_play"];
 
-const EMPTY: LiveState = { portfolio: null, goals: null, regime: null, status: null, connected: false };
+const EMPTY: LiveState = {
+  portfolio: null, goals: null, regime: null, status: null, signals: null, guard: null, in_play: null,
+  connected: false,
+};
 
 function socketUrl(): string {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";

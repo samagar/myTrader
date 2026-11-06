@@ -175,6 +175,24 @@ function Forms() {
   );
 }
 
+function PaperMode() {
+  const [loaded, setLoaded] = useLoad<SettingsView>("/api/settings");
+  if (loaded.state !== "ready") return null;
+  const paper = loaded.data.signals.paper_mode;
+  const toggle = async () => {
+    const warning = "Switch to real signals? Results will count as real trades. Only do this after comparing live results with the backtests.";
+    if (paper && !window.confirm(warning)) return;
+    setLoaded(await sendJson<SettingsView>("PATCH", "/api/settings", { signals: { paper_mode: !paper } }));
+  };
+  return (
+    <section className="card" aria-labelledby="paper-h">
+      <h2 className="h" id="paper-h">Paper mode</h2>
+      <p>{paper ? "On: signals are labelled Practice while you compare them with the backtests." : "Off: new signals count as real."}</p>
+      <div className="actions"><button type="button" onClick={toggle}>{paper ? "Switch to real signals" : "Back to paper mode"}</button></div>
+    </section>
+  );
+}
+
 export function Settings({ live }: { live: LiveState }) {
   const [usage] = useLoad<AiUsageView>("/api/ai/usage");
   return (
@@ -194,6 +212,7 @@ export function Settings({ live }: { live: LiveState }) {
             <AiUsage usage={usage} />
           </section>
         </div>
+        <PaperMode />
         <section className="card" aria-labelledby="safe-h">
           <h2 className="h" id="safe-h">Safeguards</h2>
           <p>

@@ -48,7 +48,8 @@ export const status = (robinhood: "live" | "down" | "reauth" = "live"): StatusVi
 });
 
 export const live = (over: Partial<LiveState> = {}): LiveState => ({
-  portfolio: portfolio(), goals: goals(), regime: null, status: status(), connected: true, ...over,
+  portfolio: portfolio(), goals: goals(), regime: null, status: status(),
+  signals: null, guard: null, in_play: null, connected: true, ...over,
 });
 
 /** Answer fetch by path; anything unlisted is a 404. */

@@ -22,6 +22,9 @@ const live = (over: Partial<LiveState> = {}): LiveState => ({
   goals: null,
   regime: null,
   status: status(),
+  signals: null,
+  guard: null,
+  in_play: null,
   connected: true,
   ...over,
 });
@@ -31,11 +34,11 @@ beforeEach(() => {
 });
 
 describe("AppShell", () => {
-  test("nav has Home, Portfolio and Settings only", () => {
+  test("nav has Home, Trade, Portfolio and Settings", () => {
     render(<AppShell live={live()} />);
     const nav = screen.getByRole("navigation", { name: /main/i });
     const names = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
-    expect(names).toEqual(["Home", "Portfolio", "Settings"]);
+    expect(names).toEqual(["Home", "Trade", "Portfolio", "Settings"]);
   });
 
   test("tabs switch the page and mark the current one", () => {

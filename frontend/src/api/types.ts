@@ -108,15 +108,99 @@ export type LiveMessage =
   | { type: "portfolio"; data: PortfolioView }
   | { type: "goals"; data: GoalsView }
   | { type: "regime"; data: Regime | null }
-  | { type: "status"; data: StatusView };
+  | { type: "status"; data: StatusView }
+  | { type: "signals"; data: Signal[] }
+  | { type: "guard"; data: Guard }
+  | { type: "in_play"; data: InPlayRow[] };
 
 export interface LiveState {
   portfolio: PortfolioView | null;
   goals: GoalsView | null;
   regime: Regime | null;
   status: StatusView | null;
+  signals: Signal[] | null;
+  guard: Guard | null;
+  in_play: InPlayRow[] | null;
   /** True from the first valid message on a socket until it closes. Numbers held while false are the last ones seen. */
   connected: boolean;
+}
+
+export interface Signal {
+  id: number;
+  day: string;
+  symbol: string;
+  setup: string;
+  style: "intraday" | "swing";
+  side: "long" | "short";
+  entry_low: Money;
+  entry_high: Money;
+  stop: Money;
+  target: Money;
+  reward_risk: string;
+  shares: number;
+  risk_usd: Money;
+  valid_until: string;
+  invalidate_price: Money;
+  warnings: string[];
+  reasons: string[];
+  score: number;
+  checklist: { ok: boolean; text: string }[];
+  created_at: string;
+  state: "open" | "expired" | "target" | "stop" | "timeout";
+  touched_at: string | null;
+  last_price: Money | null;
+  resolved_at: string | null;
+  exit_price: Money | null;
+  r_multiple: string | null;
+  paper: boolean;
+  action: "taken" | "skipped" | null;
+  opinion_verdict: "agree" | "caution" | "disagree" | null;
+  opinion_text: string | null;
+}
+
+export interface Guard {
+  state: "open" | "a_plus_only" | "paused" | "unknown";
+  reasons: string[];
+  trades_today: number;
+  max_trades: number;
+  loss_used_usd: Money | null;
+  loss_limit_usd: Money | null;
+  streak_losses: number;
+  time_warning: string | null;
+}
+
+export interface InPlayRow {
+  symbol: string;
+  change_pct: Percent | null;
+  rvol: string | null;
+}
+
+export interface Bar {
+  symbol: string;
+  ts: string;
+  open: Money;
+  high: Money;
+  low: Money;
+  close: Money;
+  volume: number;
+}
+
+export interface SetupStats {
+  trades: number;
+  win_rate: string;
+  avg_win_r: string;
+  avg_loss_r: string;
+  expectancy_r: string;
+  max_drawdown_r: string;
+}
+
+export interface RecordView {
+  engine: SetupStats;
+  you: SetupStats;
+  sonnet_agreed: SetupStats;
+  sonnet_disagreed: SetupStats;
+  setups: Record<string, { live: boolean; backtest: SetupStats | null; recent: SetupStats }>;
+  paused: string[];
 }
 
 export interface EquityPoint {
@@ -133,6 +217,7 @@ export interface SettingsView {
     quiet_start: string | null;
     quiet_end: string | null;
   };
+  signals: { paper_mode: boolean };
   ai: { monthly_budget_usd: string; warn_pct: number; pause_pct: number };
 }
 

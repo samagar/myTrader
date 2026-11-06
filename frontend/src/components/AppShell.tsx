@@ -3,9 +3,11 @@ import type { LiveState, StatusView } from "../api/types";
 import { Home } from "../pages/Home";
 import { Portfolio } from "../pages/Portfolio";
 import { Settings } from "../pages/Settings";
+import { Trade } from "../pages/Trade";
 
 const TABS = [
   { id: "home", label: "Home" },
+  { id: "trade", label: "Trade" },
   { id: "portfolio", label: "Portfolio" },
   { id: "settings", label: "Settings" },
 ] as const;
@@ -55,6 +57,7 @@ function Banners({ live }: { live: LiveState }) {
 }
 
 function Page({ tab, live }: { tab: TabId; live: LiveState }) {
+  if (tab === "trade") return <Trade live={live} />;
   if (tab === "portfolio") return <Portfolio live={live} />;
   if (tab === "settings") return <Settings live={live} />;
   return <Home live={live} />;
