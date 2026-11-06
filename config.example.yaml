@@ -18,3 +18,5 @@ market:
 server:
   host: 127.0.0.1
   port: 8000
+robinhood:
+  callback_port: 53682

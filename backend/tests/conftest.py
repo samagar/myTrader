@@ -18,7 +18,7 @@ def hermetic_config(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DEFAULT_CONFIG_PATH", tmp_path / "no-config.yaml")
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / "no.env")
     for name in (
-        "GOALS", "RISK", "ALERTS", "AI", "MARKET", "SERVER", "DATABASE_URL",
+        "GOALS", "RISK", "ALERTS", "AI", "MARKET", "SERVER", "ROBINHOOD", "DATABASE_URL",
         "ALPACA_API_KEY", "ALPACA_API_SECRET", "NTFY_TOPIC",
     ):
         monkeypatch.delenv(name, raising=False)

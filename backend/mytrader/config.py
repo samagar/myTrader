@@ -42,6 +42,10 @@ class Server(BaseModel):
     port: int = 8000
 
 
+class Robinhood(BaseModel):
+    callback_port: int = 53682  # fixed: the stored OAuth registration is tied to this redirect
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore"
@@ -65,6 +69,7 @@ class Settings(BaseSettings):
     ai: AI = AI()
     market: Market = Market()
     server: Server = Server()
+    robinhood: Robinhood = Robinhood()
     database_url: str = "sqlite:///data/mytrader.db"
 
     # secrets, from .env / environment

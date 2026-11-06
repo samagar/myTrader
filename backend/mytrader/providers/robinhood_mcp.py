@@ -27,11 +27,11 @@ class ToolNotAllowed(Exception):
     """A tool outside the read-only allowlist was requested. Nothing was sent."""
 
 
-def _leaves(exc: BaseException) -> Iterator[BaseException]:
+def exception_leaves(exc: BaseException) -> Iterator[BaseException]:
     """The real exceptions inside any nesting of exception groups (anyio wraps them)."""
     if isinstance(exc, BaseExceptionGroup):
         for inner in exc.exceptions:
-            yield from _leaves(inner)
+            yield from exception_leaves(inner)
     else:
         yield exc
 
@@ -97,7 +97,7 @@ class RobinhoodMcpProvider:
                         self._session = None
                         self._tools = {}
             except Exception as exc:
-                leaves = list(_leaves(exc))
+                leaves = list(exception_leaves(exc))
                 if any(isinstance(e, AuthExpired) or _is_unauthorized(e) for e in leaves):
                     raise AuthExpired("Robinhood sign-in is needed.") from None
                 for e in leaves:
