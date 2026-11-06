@@ -412,7 +412,7 @@ def test_main_real_is_the_default(served, monkeypatch):
     assert len(built) == 1
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "example.com", ""])
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "::1", "127.0.0.2", "example.com", ""])
 def test_main_refuses_a_public_host(served, tmp_path, monkeypatch, capsys, host):
     from mytrader import config
 
@@ -424,7 +424,7 @@ def test_main_refuses_a_public_host(served, tmp_path, monkeypatch, capsys, host)
     assert "loopback" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "127.0.0.2"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
 def test_loopback_hosts(host):
     assert entry.is_loopback(host) is True
 

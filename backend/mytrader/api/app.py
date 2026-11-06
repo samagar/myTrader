@@ -7,13 +7,12 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from mytrader.api.ws import origin_allowed
-from mytrader.config import Settings
+from mytrader.config import LOCAL_HOSTS, Settings
 
 if TYPE_CHECKING:
     from mytrader.container import Container
 
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
-LOCAL_HOSTS = ["127.0.0.1", "localhost"]
 
 
 def create_app(settings: Settings, container: "Container | None" = None) -> FastAPI:
@@ -41,7 +40,7 @@ def create_app(settings: Settings, container: "Container | None" = None) -> Fast
     # DNS rebinding points a website's own name at 127.0.0.1, which makes its reads same-origin
     # with no Origin header to check. The Host header still carries that name. Added last, so
     # it runs first, and it covers /ws, /docs and /openapi.json too.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS, www_redirect=False)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(LOCAL_HOSTS), www_redirect=False)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

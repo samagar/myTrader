@@ -12,6 +12,7 @@ from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, Settings
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yaml"
 ENV_FILE = REPO_ROOT / ".env"
+LOCAL_HOSTS = ("127.0.0.1", "localhost")  # the only hosts the server binds to or accepts
 SECRET_KEYS = ("alpaca_api_key", "alpaca_api_secret", "ntfy_topic")
 EDITABLE_SECTIONS = ("goals", "risk", "alerts", "ai")  # the rest needs a restart, or is unsafe
 PUBLIC_SECTIONS = (*EDITABLE_SECTIONS, "market", "server", "robinhood")

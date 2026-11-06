@@ -3,24 +3,18 @@
 --demo uses scripted data: no keys, no network, and nothing saved.
 """
 import argparse
-import ipaddress
 import logging
 import sys
 
 import uvicorn
 
 from mytrader.api.app import create_app
-from mytrader.config import load_settings
+from mytrader.config import LOCAL_HOSTS, load_settings
 from mytrader.container import Container
 
 
 def is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    return host in LOCAL_HOSTS
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -5,10 +5,11 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from mytrader.config import LOCAL_HOSTS
+
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-LOCAL_HOSTS = ("localhost", "127.0.0.1")
 SEND_TIMEOUT = 5.0
 POLICY_VIOLATION = 1008
 TRY_AGAIN_LATER = 1013
