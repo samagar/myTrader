@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatMoney, formatPct } from "./format";
+import { formatMoney, formatPct, formatQty, minusWhole } from "./format";
 
 describe("formatMoney", () => {
   test("signed money uses a true minus", () => {
@@ -50,5 +50,27 @@ describe("formatPct", () => {
     expect(formatPct("2", { signed: true })).toBe("+2.00%");
     expect(formatPct("0", { signed: true })).toBe("0.00%");
     expect(formatPct("-0.001", { signed: true })).toBe("0.00%");
+  });
+});
+
+describe("minusWhole", () => {
+  test("subtracts exactly", () => {
+    expect(minusWhole("50650", 25000)).toBe("25650");
+    expect(minusWhole("24000.50", 25000)).toBe("-999.50");
+    expect(minusWhole("25000.10", 25000)).toBe("0.10");
+    expect(minusWhole("0.07", 0)).toBe("0.07");
+  });
+  test("unknown stays unknown", () => {
+    expect(minusWhole(null, 25000)).toBeNull();
+    expect(minusWhole("", 25000)).toBeNull();
+  });
+});
+
+describe("formatQty", () => {
+  test("drops trailing zeros and keeps the sign", () => {
+    expect(formatQty("10.500")).toBe("10.5");
+    expect(formatQty("1200")).toBe("1,200");
+    expect(formatQty("-5")).toBe("−5");
+    expect(formatQty(null)).toBe("—");
   });
 });

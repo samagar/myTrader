@@ -118,3 +118,31 @@ export interface LiveState {
   /** True from the first valid message on a socket until it closes. Numbers held while false are the last ones seen. */
   connected: boolean;
 }
+
+export interface EquityPoint {
+  day: string;
+  equity: Money;
+}
+
+export interface SettingsView {
+  goals: { daily_pct: string; weekly_pct: string; monthly_pct: string };
+  risk: { daily_loss_limit_pct: string; pdt_warn_equity: string };
+  alerts: {
+    max_per_hour: number;
+    cooldown_minutes: number;
+    quiet_start: string | null;
+    quiet_end: string | null;
+  };
+  ai: { monthly_budget_usd: string; warn_pct: number; pause_pct: number };
+}
+
+export interface AiUsageView {
+  today: Money;
+  week: Money;
+  month: Money;
+  by_feature: Record<string, Money>;
+  by_model: Record<string, Money>;
+  budget_usd: Money;
+  budget_used_pct: Percent;
+  can_spend: "ok" | "warn" | "paused";
+}

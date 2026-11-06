@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { LiveState, StatusView } from "../api/types";
+import { Home } from "../pages/Home";
+import { Portfolio } from "../pages/Portfolio";
+import { Settings } from "../pages/Settings";
 
 const TABS = [
   { id: "home", label: "Home" },
@@ -51,14 +54,10 @@ function Banners({ live }: { live: LiveState }) {
   );
 }
 
-function Page({ tab }: { tab: TabId }) {
-  const title = TABS.find((t) => t.id === tab)!.label;
-  return (
-    <main className="page" id="main">
-      <h1>{title}</h1>
-      <div className="placeholder">This page is coming soon.</div>
-    </main>
-  );
+function Page({ tab, live }: { tab: TabId; live: LiveState }) {
+  if (tab === "portfolio") return <Portfolio live={live} />;
+  if (tab === "settings") return <Settings live={live} />;
+  return <Home live={live} />;
 }
 
 export function AppShell({ live }: { live: LiveState }) {
@@ -102,7 +101,7 @@ export function AppShell({ live }: { live: LiveState }) {
         ))}
       </nav>
       <Banners live={live} />
-      <Page tab={tab} />
+      <Page tab={tab} live={live} />
     </div>
   );
 }

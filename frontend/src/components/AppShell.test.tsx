@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { LiveState, StatusView } from "../api/types";
+import { portfolio } from "../test-fixtures";
 import { AppShell } from "./AppShell";
 
 const status = (robinhood: "live" | "down" | "reauth" = "live"): StatusView => ({
@@ -17,7 +18,7 @@ const status = (robinhood: "live" | "down" | "reauth" = "live"): StatusView => (
 });
 
 const live = (over: Partial<LiveState> = {}): LiveState => ({
-  portfolio: { is_stale: false } as LiveState["portfolio"],
+  portfolio: portfolio(),
   goals: null,
   regime: null,
   status: status(),
@@ -59,7 +60,7 @@ describe("AppShell", () => {
   });
 
   test("stale banner when the portfolio is stale", () => {
-    render(<AppShell live={live({ portfolio: { is_stale: true } as LiveState["portfolio"] })} />);
+    render(<AppShell live={live({ portfolio: portfolio({ is_stale: true }) })} />);
     expect(screen.getByText(/out of date/i)).toBeInTheDocument();
   });
 

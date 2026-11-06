@@ -15,3 +15,10 @@
   --radius: 12px;
   --gutter: 16px;
 }
+
+:root {
+  --soft: #c6d2e0;
+  --up-bg: #16402c; --up-fg: #8cebc0; --up-strong-bg: #3ddc97; --up-strong-fg: #07241a;
+  --down-bg: #3a1f1c; --down-fg: #ffb4a8; --down-strong-bg: #6b2a24;
+  --warn-bg: #2b2412;
+}

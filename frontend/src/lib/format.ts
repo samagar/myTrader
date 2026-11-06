@@ -58,3 +58,34 @@ export function signOf(v: string | null | undefined): -1 | 0 | 1 | null {
   const r = round(p, 2);
   return r.zero ? 0 : p.negative ? -1 : 1;
 }
+
+/** a - b for a decimal string and a whole number, kept exact. Null when `a` is unknown. */
+export function minusWhole(a: string | null | undefined, b: number): string | null {
+  const p = parse(a);
+  if (!p) return null;
+  const scale = 10n ** BigInt(p.frac.length);
+  const value = BigInt(p.int + p.frac) * (p.negative ? -1n : 1n) - BigInt(b) * scale;
+  const digits = (value < 0n ? -value : value).toString().padStart(p.frac.length + 1, "0");
+  const cut = digits.length - p.frac.length;
+  return `${value < 0n ? "-" : ""}${digits.slice(0, cut)}${p.frac ? "." + digits.slice(cut) : ""}`;
+}
+
+/** A share count: grouped, with trailing zeros dropped. The sign is kept. */
+export function formatQty(v: string | null | undefined): string {
+  const p = parse(v);
+  if (!p) return DASH;
+  const frac = p.frac.replace(/0+$/, "");
+  return `${p.negative ? MINUS : ""}${group(p.int)}${frac ? "." + frac : ""}`;
+}
+
+/** True when the decimal string is below zero. Unknown is false. */
+export function isNegative(v: string | null | undefined): boolean {
+  const p = parse(v);
+  return !!p && p.negative && /[1-9]/.test(p.int + p.frac);
+}
+
+/** Absolute value as a number, for sorting only. Never for display. */
+export function magnitude(v: string | null | undefined): number | null {
+  const p = parse(v);
+  return p ? Number(`${p.int}.${p.frac || "0"}`) : null;
+}
