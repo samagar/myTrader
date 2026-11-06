@@ -147,6 +147,17 @@ class SignalStore:
             )
             return [_to_signal(r) for r in rows]
 
+    def taken_today(self) -> list[Signal]:
+        """Signals acted on today, oldest result first; unfinished ones come first."""
+        day = self._clock().astimezone(NY).date()
+        with session_scope(self._engine) as session:
+            rows = session.scalars(
+                select(SignalRow)
+                .where(SignalRow.day == day, SignalRow.action == "taken")
+                .order_by(SignalRow.resolved_at.is_not(None), SignalRow.resolved_at, SignalRow.id)
+            )
+            return [_to_signal(r) for r in rows]
+
     def _apply(self, symbol: str, high: Decimal, low: Decimal, last: Decimal, ts: datetime) -> list[Signal]:
         with session_scope(self._engine) as session:
             rows = list(session.scalars(

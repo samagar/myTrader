@@ -176,6 +176,7 @@ class Container:
             return SignalEngine(
                 c.signals, c.scanner, c.portfolio, c.regime, c.status, iex.get_bars, daily_cache.get,
                 iex_cache.get, YahooFacts(clock=c.clock), alpaca, c.settings, c.engine, c.clock,
+                goals=c.goals_view, notify=c.monitor.signal,
             )
 
         return cls(

@@ -76,6 +76,13 @@ class AlertMonitor:
                 if await self._dispatcher.send(alert) in DONE:
                     self._fired.add(index)
 
+    async def signal(self, signal) -> None:
+        """Alerts leave the Mac through ntfy, so this names no symbol or amount."""
+        await self._dispatcher.send(Alert(
+            f"signal-{signal.id}", "New signal",
+            f"New signal, score {signal.score}. Open the dashboard.",
+        ))
+
     def sync_failed(self) -> None:
         """A sync with no reading breaks the run: the two must be next to each other."""
         self._streaks = {}

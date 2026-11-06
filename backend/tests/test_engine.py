@@ -225,3 +225,51 @@ async def test_nightly_swing_scan_finds_a_base(db):
 async def test_a_fresh_database_needs_no_setup(tmp_path):
     fresh = make_engine(f"sqlite:///{tmp_path}/fresh.db")
     assert await build(fresh).scan(SCAN) == []
+
+
+def guarded(db, g, sent, **kw):
+    e = build(db, **kw)
+    e._goals = lambda: g
+
+    async def notify(signal):
+        sent.append(signal)
+
+    e._notify = notify
+    return e
+
+
+def goals_view(**kw):
+    base = dict(today_known=True, goal_hit=False, loss_limit_hit=False,
+                loss_limit_used_usd=D(0), loss_limit_usd=D(500))
+    return SimpleNamespace(**{**base, **kw})
+
+
+async def test_paused_guard_makes_no_signals(db):
+    allow(db, GOOD)
+    assert await guarded(db, goals_view(loss_limit_hit=True), []).scan(SCAN) == []
+
+
+async def test_goal_hit_drops_signals_under_90(db):
+    allow(db, GOOD)
+    assert await guarded(db, goals_view(goal_hit=True), []).scan(SCAN) == []
+
+
+async def test_signal_alert_at_80_not_79(db, monkeypatch):
+    from mytrader.engine import engine as module
+    from mytrader.engine.score import Check, Scored
+
+    allow(db, GOOD)
+    for points, expected in ((79, 0), (80, 1)):
+        sent = []
+        monkeypatch.setattr(module, "score", lambda *a, p=points, **k: Scored(p, [Check(True, "x")]))
+        e = guarded(db, goals_view(), sent)
+        e._store.add = lambda *a, p=points, **k: SimpleNamespace(score=p, symbol="AAA")
+        await e.scan(SCAN)
+        assert len(sent) == expected
+
+
+async def test_unknown_guard_shows_signals_but_sends_no_alert(db):
+    allow(db, GOOD)
+    sent = []
+    made = await guarded(db, goals_view(today_known=False), sent).scan(SCAN)
+    assert len(made) == 1 and sent == []

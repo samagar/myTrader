@@ -12,6 +12,7 @@ from sqlalchemy import Engine
 from mytrader.backtest.runner import DAILY_WINDOW
 from mytrader.config import Settings
 from mytrader.db import Base
+from mytrader.engine.guardrails import Guard, evaluate
 from mytrader.engine.risk import plan_trade
 from mytrader.engine.score import score
 from mytrader.engine.setup_stats import SetupStatsRow, is_live_allowed
@@ -47,12 +48,15 @@ class SignalEngine:
         settings: Settings,
         db: Engine,
         clock: Callable[[], datetime],
+        goals: Callable[[], object] | None = None,
+        notify: Callable[[Signal], Awaitable[None]] | None = None,
     ) -> None:
         self._store, self._scanner, self._portfolio = store, scanner, portfolio
         self._regime, self._status = regime, status
         self._intraday, self._daily, self._history = intraday, daily, history
         self._facts, self._quotes, self._settings = facts, quotes, settings
         self._db, self._clock = db, clock
+        self._goals, self._notify = goals, notify
         Base.metadata.create_all(db, tables=[SetupStatsRow.__table__])
         self._curves: dict[str, dict[date, dict[int, int]]] = {}
         self._curves_day: date | None = None
@@ -71,6 +75,9 @@ class SignalEngine:
     def _usable(self, setups: list[str]) -> list[str]:
         paused = set(self.paused_setups())
         return [s for s in setups if s not in paused and is_live_allowed(self._db, s)]
+
+    def guard(self, now: datetime) -> Guard | None:
+        return None if self._goals is None else evaluate(self._goals(), self._store, now, self._settings)
 
     def _equity(self) -> Decimal | None:
         view = self._portfolio.view()
@@ -119,7 +126,7 @@ class SignalEngine:
         return (q.price / q.prior_close - 1) * 100 if q and q.prior_close else None
 
     # --- signals --------------------------------------------------------------------------
-    async def _evaluate(self, symbol: str, ctx, setups: list[str], equity, spy) -> list[Signal]:
+    async def _evaluate(self, symbol: str, ctx, setups: list[str], equity, spy, floor: int = 0) -> list[Signal]:
         made = []
         for name in setups:
             trigger = SETUPS[name](ctx)
@@ -130,7 +137,7 @@ class SignalEngine:
             if plan is None:
                 continue
             scored = score(trigger, plan, ctx, self._regime.last, facts, spy)
-            if scored is None:
+            if scored is None or scored.score < floor:
                 continue
             signal = self._store.add(symbol, trigger, plan, scored, self._settings.signals.paper_mode)
             if signal is not None:
@@ -151,8 +158,10 @@ class SignalEngine:
         bars = await self._fetch(self._intraday, symbols, "1Min", session_open, now)
         self.resolve_bars(bars)
         equity, setups = self._equity(), self._usable(INTRADAY)
-        if equity is None or not setups:
+        guard = self.guard(now)
+        if equity is None or not setups or (guard is not None and guard.state == "paused"):
             return []
+        floor = self._settings.signals.a_plus_score if guard is not None and guard.state == "a_plus_only" else 0
         daily = await self._fetch(self._daily, symbols, "1Day", now - timedelta(days=DAILY_DAYS), now)
         await self._volume_history(symbols, now)
         spy = await self._spy_change()
@@ -161,10 +170,19 @@ class SignalEngine:
             try:
                 ctx = build_context(symbol, now, bars.get(symbol, []), daily.get(symbol, [])[-DAILY_WINDOW:],
                                     self._curves.get(symbol, {}))
-                made += await self._evaluate(symbol, ctx, setups, equity, spy)
+                made += await self._evaluate(symbol, ctx, setups, equity, spy, floor)
             except Exception as exc:  # noqa: BLE001 - one symbol must not end the scan
                 log.warning("Scan failed for %s: %s", symbol, type(exc).__name__)
+        await self._alert(made, guard)
         return made
+
+    async def _alert(self, made: list[Signal], guard: Guard | None) -> None:
+        """Phone alerts only when the loss limit can be checked."""
+        if self._notify is None or (guard is not None and guard.state == "unknown"):
+            return
+        for signal in made:
+            if signal.score >= self._settings.signals.alert_score:
+                await self._notify(signal)
 
     async def scan_swing(self, symbols: list[str], now: datetime) -> list[Signal]:
         """After the close: bases that broke today, on completed daily bars."""
