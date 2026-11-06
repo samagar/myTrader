@@ -158,6 +158,15 @@ class SignalStore:
             )
             return [_to_signal(r) for r in rows]
 
+    def set_action(self, signal_id: int, action: str) -> Signal | None:
+        """None if the signal is gone or already over."""
+        with session_scope(self._engine) as session:
+            row = session.get(SignalRow, signal_id)
+            if row is None or row.state != "open":
+                return None
+            row.action = action
+            return _to_signal(row)
+
     def set_opinion(self, signal_id: int, verdict: str, text: str) -> None:
         with session_scope(self._engine) as session:
             row = session.get(SignalRow, signal_id)
@@ -213,11 +222,12 @@ class SignalStore:
         setup: str | None = None,
         last: int = 30,
         verdict: str | None = None,
+        action: str | None = None,
     ) -> SetupStats:
         """Stats over the last resolved signals that were entered."""
         query = select(SignalRow).where(SignalRow.r_multiple.is_not(None))
         filters = ((SignalRow.style, style), (SignalRow.side, side), (SignalRow.setup, setup),
-                   (SignalRow.opinion_verdict, verdict))
+                   (SignalRow.opinion_verdict, verdict), (SignalRow.action, action))
         for column, value in filters:
             if value is not None:
                 query = query.where(column == value)

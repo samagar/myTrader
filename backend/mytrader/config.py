@@ -14,7 +14,7 @@ DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yaml"
 ENV_FILE = REPO_ROOT / ".env"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")  # the only hosts the server binds to or accepts
 SECRET_KEYS = ("alpaca_api_key", "alpaca_api_secret", "ntfy_topic", "anthropic_api_key")
-EDITABLE_SECTIONS = ("goals", "risk", "alerts", "ai")  # the rest needs a restart, or is unsafe
+EDITABLE_SECTIONS = ("goals", "risk", "signals", "alerts", "ai")  # the rest needs a restart, or is unsafe
 PUBLIC_SECTIONS = (*EDITABLE_SECTIONS, "market", "server", "robinhood")
 
 
