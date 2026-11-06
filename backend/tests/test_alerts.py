@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -234,3 +235,25 @@ async def test_ntfy_http_error_raises_without_leaking_topic_in_dispatcher_log(cl
     with caplog.at_level(logging.DEBUG):
         assert await d.send(alert("a")) == "failed"
     assert "sekrit-topic" not in caplog.text
+
+
+class SlowRecorder(Recorder):
+    async def deliver(self, alert):
+        await asyncio.sleep(0.01)  # yield so unserialized sends would interleave
+        await super().deliver(alert)
+
+
+async def test_concurrent_sends_with_one_key_deliver_once(clock):
+    slow = SlowRecorder()
+    d = make([slow], clock)
+    results = await asyncio.gather(*(d.send(alert("same")) for _ in range(5)))
+    assert sorted(results) == ["cooldown"] * 4 + ["sent"]
+    assert len(slow.delivered) == 1
+
+
+async def test_many_concurrent_sends_cannot_exceed_cap(clock):
+    slow = SlowRecorder()
+    d = make([slow], clock)
+    results = await asyncio.gather(*(d.send(alert(f"k{i}")) for i in range(20)))
+    assert results.count("sent") == 6 and results.count("capped") == 14
+    assert len(slow.delivered) == 6

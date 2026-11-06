@@ -7,6 +7,7 @@ dependencies = [
   "exchange_calendars",
   "fastapi",
   "keyring",
+  "httpx",
   "httpx2",
   "mcp>=2.3,<3",
   "python-dotenv",

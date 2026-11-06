@@ -1,5 +1,6 @@
 """Alert dispatch with a rolling hourly cap, per-key cooldown and New York quiet hours.
 State is in memory, which is fine for a local single-process app."""
+import asyncio
 import logging
 from collections import deque
 from collections.abc import Callable, Sequence
@@ -31,6 +32,7 @@ class AlertDispatcher:
         self.clock = clock
         self._sent: deque[datetime] = deque()  # actually-sent alerts, for the rolling cap
         self._last_by_key: dict[str, datetime] = {}
+        self._lock = asyncio.Lock()  # checks and recording must be atomic across channel awaits
 
     def _in_quiet_hours(self, now: datetime) -> bool:
         if not (self.cfg.quiet_start and self.cfg.quiet_end):
@@ -45,6 +47,10 @@ class AlertDispatcher:
         return t >= start or t < end  # crosses midnight
 
     async def send(self, alert: Alert) -> Result:
+        async with self._lock:
+            return await self._send(alert)
+
+    async def _send(self, alert: Alert) -> Result:
         now = self.clock()
         last = self._last_by_key.get(alert.key)
         if last is not None and now - last < timedelta(minutes=self.cfg.cooldown_minutes):
