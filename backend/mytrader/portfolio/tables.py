@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
@@ -50,7 +50,8 @@ class DailyBaseline(Base):
 
 
 class HoldingsSnapshot(Base):
-    """kind "sync" is the state after a successful sync; "close" is a day's closing lots."""
+    """kind "sync" is the state after a successful sync; "close" is a day's closing lots, and
+    "close_pending" is the same while its result waits for realized P&L."""
 
     __tablename__ = "holdings_snapshot"
 
@@ -65,5 +66,6 @@ class DailyPnl(Base):
 
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     pnl: Mapped[Decimal] = mapped_column(DecimalText)
-    pct: Mapped[Decimal] = mapped_column(DecimalText)
+    pct: Mapped[Decimal | None] = mapped_column(DecimalText)  # None when equity_start is zero
     equity_start: Mapped[Decimal] = mapped_column(DecimalText)
+    complete: Mapped[bool] = mapped_column(Boolean)  # False: pnl is partial or an estimate

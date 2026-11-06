@@ -18,7 +18,9 @@ from mytrader.providers.status import StatusRegistry
 UTC = timezone.utc
 THU_10AM_ET = datetime(2026, 11, 5, 15, 0, tzinfo=UTC)
 FRI_10AM_ET = THU_10AM_ET + timedelta(days=1)
+WED_10AM_ET = THU_10AM_ET - timedelta(days=1)
 SAT_NOON_ET = datetime(2026, 11, 7, 17, 0, tzinfo=UTC)
+WED = date(2026, 11, 4)
 THU = date(2026, 11, 5)
 FRI = date(2026, 11, 6)
 THANKSGIVING_NOON_ET = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
@@ -120,8 +122,8 @@ def service_two_accounts(service, fake_portfolio):
 
 @pytest.fixture
 def service_missing_quote(service, fake_portfolio, fake_quotes):
-    fake_portfolio.positions = [position(broker_price=D("103"))]
-    fake_quotes.quotes = {}
+    fake_portfolio.positions = [position(broker_price=D("103")), position("MSFT", "1", "100")]
+    fake_quotes.quotes = {"MSFT": quote("MSFT", "100", "100")}
     return service
 
 
@@ -148,7 +150,7 @@ async def test_day_pnl_adds_realized_and_open(service, fake_portfolio):
     fake_portfolio.realized = {THU: D("25")}
     v = await service.sync()
     assert v.open_day_pnl == D("50")
-    assert v.realized_today == D("25")
+    assert v.realized_today == D("25") and v.realized_broker == D("25")
     assert v.day_pnl == D("75")
     assert v.day_pnl_pct == D("75") / D("100000") * 100
 
@@ -159,8 +161,15 @@ async def test_pct_uses_baseline_equity_not_current(service, fake_portfolio):
     assert (await service.sync()).day_pnl_pct == D("50") / D("100000") * 100
 
 
-async def test_zero_baseline_equity_gives_zero_pct(service, fake_portfolio):
+async def test_zero_baseline_with_a_nonzero_pnl_has_no_pct(service, fake_portfolio):
     fake_portfolio.accounts = [account(equity="0")]
+    v = await service.sync()
+    assert v.day_pnl == D("50") and v.day_pnl_pct is None
+
+
+async def test_zero_baseline_with_zero_pnl_stays_zero(service, fake_portfolio, fake_quotes):
+    fake_portfolio.accounts = [account(equity="0")]
+    fake_quotes.quotes = {"AAPL": quote(price="100")}
     assert (await service.sync()).day_pnl_pct == D("0")
 
 
@@ -250,15 +259,18 @@ async def test_broker_price_with_no_prior_close_has_unknown_day_pnl(service_miss
     v = await service_missing_quote.sync()
     assert v.positions[0].day_pnl is None
     assert v.open_day_pnl == D("0")
+    assert v.unpriced_symbols == [] and v.day_pnl_complete is False
 
 
 async def test_broker_price_uses_stored_close_for_day_pnl(service, fake_portfolio, fake_quotes, clock):
     await service.sync()
     service.close_day(THU)
     clock.now = FRI_10AM_ET
-    fake_portfolio.positions = [position(broker_price=D("107"))]
-    fake_quotes.quotes = {}
-    assert by_symbol(await service.sync(), "AAPL").day_pnl == D("20")
+    fake_portfolio.positions = [position(broker_price=D("107")), position("MSFT", "1", "100")]
+    fake_quotes.quotes = {"MSFT": quote("MSFT", "100", "100", ts=clock.now)}
+    v = await service.sync()
+    assert by_symbol(v, "AAPL").day_pnl == D("20")
+    assert v.day_pnl == D("20") and v.day_pnl_complete is True
 
 
 async def test_no_price_is_left_out_not_zero(service, fake_portfolio, fake_quotes):
@@ -270,6 +282,184 @@ async def test_no_price_is_left_out_not_zero(service, fake_portfolio, fake_quote
     assert p.day_pnl is None and p.total_pnl is None
     assert v.open_day_pnl == D("50")
     assert v.equity == D("100000")
+    assert v.unpriced_symbols == ["XYZ"] and v.day_pnl_complete is False
+    assert v.day_pnl == D("50")
+    assert sum(p.market_value for p in v.positions if p.market_value is not None) == D("1050")
+
+
+async def test_every_symbol_priced_is_complete(service):
+    v = await service.sync()
+    assert v.unpriced_symbols == [] and v.day_pnl_complete is True
+
+
+async def test_losing_every_quote_is_a_failed_alpaca_sync(service, fake_quotes, status, clock):
+    good = await service.sync()
+    clock.now += timedelta(seconds=30)
+    fake_quotes.quotes = {}
+    v = await service.sync()
+    assert v.day_pnl == good.day_pnl and v.synced_at == good.synced_at
+    assert v.positions == good.positions
+    assert status.snapshot()["alpaca"].state == "down"
+    assert status.snapshot()["robinhood"].state == "live"
+    clock.now += timedelta(seconds=31)
+    assert service.view().is_stale is True
+
+
+async def test_no_quotes_on_the_first_sync_takes_no_baseline(service, fake_quotes, engine):
+    fake_quotes.quotes = {}
+    v = await service.sync()
+    assert v.equity is None and count_baselines(engine) == 0
+
+
+async def test_a_quote_only_for_a_sold_symbol_does_not_count(
+    service, fake_portfolio, fake_quotes, status
+):
+    await service.sync()
+    fake_portfolio.positions = [position("MSFT", "1", "100")]
+    assert (await service.sync()).positions[0].symbol == "AAPL"
+    assert status.snapshot()["alpaca"].state == "down"
+
+
+async def test_no_positions_needs_no_quotes(service, fake_portfolio, fake_quotes, status):
+    fake_portfolio.positions = []
+    fake_quotes.quotes = {}
+    v = await service.sync()
+    assert v.day_pnl == D("0") and v.day_pnl_complete is True
+    assert status.snapshot()["alpaca"].state == "live"
+
+
+# --- the day P&L identity ----------------------------------------------------------------
+
+
+async def thursday_then_friday(
+    service, fake_portfolio, fake_quotes, clock, *, held, close, now, price, realized, symbol="AAPL"
+):
+    """Close Thursday holding `held` at `close`, then sync Friday holding `now` at `price`."""
+    fake_portfolio.positions = held
+    fake_quotes.quotes = {symbol: quote(symbol, close, close)}
+    await service.sync()
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_portfolio.positions = now
+    fake_portfolio.realized = {FRI: D(realized)}
+    fake_quotes.quotes = {symbol: quote(symbol, price, close, ts=clock.now)}
+    return await service.sync()
+
+
+@pytest.mark.parametrize(
+    "held,close,now,price,realized,expected",
+    [
+        pytest.param([position(qty="100", avg_cost="100")], "150", [], "151", "5100", "100",
+                     id="sold-winner"),
+        pytest.param([position(qty="100", avg_cost="100")], "50", [], "49", "-5100", "-100",
+                     id="sold-loser"),
+        pytest.param([position(avg_cost="90")], "100", [position(avg_cost="105")], "110", "150",
+                     "100", id="round-trip"),
+        pytest.param([position(avg_cost="90")], "100", [position(qty="15", avg_cost="100")],
+                     "105", "0", "-25", id="added-at-a-loss"),
+        pytest.param([position(avg_cost="90")], "100", [position(qty="6", avg_cost="90")],
+                     "105", "60", "50", id="trimmed"),
+        pytest.param([position(qty="-100", avg_cost="200")], "150", [], "149", "5100", "100",
+                     id="covered-short-winner"),
+        pytest.param([position(qty="-100", avg_cost="100")], "150", [], "151", "-5100", "-100",
+                     id="covered-short-loser"),
+    ],
+)
+async def test_day_pnl_identity(
+    service, fake_portfolio, fake_quotes, clock, held, close, now, price, realized, expected
+):
+    v = await thursday_then_friday(
+        service, fake_portfolio, fake_quotes, clock,
+        held=held, close=close, now=now, price=price, realized=realized,
+    )
+    assert v.day_pnl == D(expected)
+    assert v.day_pnl_complete is True
+    assert v.realized_broker == D(realized)
+    assert v.realized_today == v.day_pnl - v.open_day_pnl
+
+
+async def test_added_shares_show_their_own_cost(service, fake_portfolio, fake_quotes, clock):
+    v = await thursday_then_friday(
+        service, fake_portfolio, fake_quotes, clock,
+        held=[position(avg_cost="90")], close="100",
+        now=[position(qty="15", avg_cost="100")], price="105", realized="0",
+    )
+    assert by_symbol(v, "AAPL").day_pnl == D("-25")
+    assert v.open_day_pnl == D("-25") and v.realized_today == D("0")
+
+
+async def test_added_to_short_uses_added_lot_cost(service, fake_portfolio, fake_quotes, clock):
+    v = await thursday_then_friday(
+        service, fake_portfolio, fake_quotes, clock,
+        held=[position(qty="-10", avg_cost="110")], close="100",
+        now=[position(qty="-15", avg_cost="108")], price="95", realized="0",
+    )
+    assert by_symbol(v, "AAPL").day_pnl == D("50") + D("5") * D("9")
+    assert v.day_pnl == D("95")
+
+
+async def test_sold_position_uses_a_fresh_prior_close_over_the_stored_one(
+    service, fake_portfolio, fake_quotes, clock
+):
+    await service.sync()  # stored close 105
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_portfolio.positions = []
+    fake_portfolio.realized = {FRI: D("150")}
+    fake_quotes.quotes = {"AAPL": quote(price="106", prior_close="104", ts=clock.now)}
+    assert (await service.sync()).day_pnl == D("150") - D("140")
+
+
+async def test_sold_position_falls_back_to_the_stored_close(
+    service, fake_portfolio, fake_quotes, clock
+):
+    await service.sync()  # stored close 105
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_portfolio.positions = []
+    fake_portfolio.realized = {FRI: D("160")}
+    fake_quotes.quotes = {}
+    v = await service.sync()
+    assert v.day_pnl == D("10") and v.day_pnl_complete is True
+
+
+async def test_sold_position_with_no_close_anywhere_is_incomplete(
+    service, fake_portfolio, fake_quotes, clock
+):
+    fake_portfolio.positions = [position(), position("XYZ", "7", "50")]
+    await service.sync()
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_portfolio.positions = [position()]
+    fake_portfolio.realized = {FRI: D("30")}
+    fake_quotes.quotes = {"AAPL": quote(prior_close="105", ts=clock.now)}
+    v = await service.sync()
+    assert v.day_pnl == D("30") and v.day_pnl_complete is False
+
+
+async def test_symbol_unpriced_today_is_left_out_whole(service, fake_portfolio, fake_quotes, clock):
+    fake_portfolio.positions = [position(), position("MSFT", "1", "100")]
+    fake_quotes.quotes["MSFT"] = quote("MSFT", "100", "100")
+    await service.sync()
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"MSFT": quote("MSFT", "101", "100", ts=clock.now)}
+    v = await service.sync()
+    assert v.unpriced_symbols == ["AAPL"] and v.day_pnl_complete is False
+    assert v.day_pnl == D("1")  # no -$150 from AAPL's prior term alone
+
+
+async def test_first_run_with_realized_is_incomplete(service, fake_portfolio):
+    fake_portfolio.realized = {THU: D("25")}
+    v = await service.sync()
+    assert v.day_pnl == D("75") and v.day_pnl_complete is False
+    assert v.baseline_approximate is False
+
+
+async def test_first_run_goes_incomplete_when_realized_arrives(service, fake_portfolio):
+    assert (await service.sync()).day_pnl_complete is True
+    fake_portfolio.realized = {THU: D("25")}
+    assert (await service.sync()).day_pnl_complete is False
 
 
 # --- failures ----------------------------------------------------------------------------
@@ -405,10 +595,10 @@ async def test_restart_keeps_baseline_equity_and_prior_quantities(
 ):
     await make_service().sync()
     fake_portfolio.add_cash(D("100000"))
-    fake_portfolio.positions = [position(qty="15", avg_cost="104")]
+    fake_portfolio.positions = [position(qty="15", avg_cost="100")]
     v = await make_service().sync()
-    assert v.open_day_pnl == D("55")
-    assert v.day_pnl_pct == D("55") / D("100000") * 100
+    assert v.open_day_pnl == D("-25")
+    assert v.day_pnl_pct == D("-25") / D("100000") * 100
 
 
 async def test_restart_restores_last_view_when_providers_are_down(make_service, fake_portfolio):
@@ -519,8 +709,147 @@ async def test_close_day_with_unknown_realized_still_stores_closing_quantities(
     fake_portfolio.fail_realized_with(None)
     clock.now = FRI_10AM_ET
     fake_quotes.quotes = {"AAPL": quote(ts=clock.now)}
-    fake_portfolio.positions = [position(qty="15", avg_cost="104")]
-    assert by_symbol(await service.sync(), "AAPL").day_pnl == D("55")
+    fake_portfolio.positions = [position(qty="15", avg_cost="100")]
+    assert by_symbol(await service.sync(), "AAPL").day_pnl == D("-25")
+
+
+async def test_close_day_holds_back_the_result_while_realized_fails(
+    service, fake_portfolio, engine
+):
+    fake_portfolio.realized = {THU: D("25")}
+    await service.sync()
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    v = await service.sync()
+    assert v.realized_failed is True and v.realized_today == D("25")
+    service.close_day(THU)
+    assert count(engine, DailyPnl) == 0
+
+
+async def test_held_back_close_finishes_on_the_next_good_read(
+    service, fake_portfolio, fake_quotes, engine, clock
+):
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    await service.sync()
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(ts=clock.now)}
+    await service.sync()
+    assert count(engine, DailyPnl) == 0  # still failing
+    fake_portfolio.fail_realized_with(None)
+    fake_portfolio.realized = {THU: D("20"), FRI: D("7")}
+    await service.sync()
+    with session_scope(engine) as s:
+        row = s.get(DailyPnl, THU)
+        assert row.pnl == D("70") and row.equity_start == D("100000")
+        kinds = s.scalars(select(HoldingsSnapshot.kind).where(HoldingsSnapshot.kind != "sync"))
+        assert kinds.all() == ["close"]
+
+
+async def test_held_back_close_finishes_on_a_weekend(service, fake_portfolio, engine, clock):
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    await service.sync()
+    service.close_day(THU)
+    clock.now = SAT_NOON_ET
+    fake_portfolio.fail_realized_with(None)
+    fake_portfolio.realized = {THU: D("0")}
+    await service.sync()
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).pnl == D("50")
+
+
+async def test_reclose_while_failing_drops_the_earlier_result(
+    service, fake_portfolio, engine, clock
+):
+    await service.sync()
+    service.close_day(THU)
+    assert count(engine, DailyPnl) == 1
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    await service.sync()
+    service.close_day(THU)
+    assert count(engine, DailyPnl) == 0
+
+
+async def test_incomplete_day_is_recorded_as_incomplete(service, fake_portfolio, engine):
+    fake_portfolio.positions = [position(), position("XYZ", "7", "50")]
+    await service.sync()
+    service.close_day(THU)
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).complete is False
+
+
+async def test_complete_day_is_recorded_as_complete(service, engine):
+    await service.sync()
+    service.close_day(THU)
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).complete is True
+
+
+# --- missed close_day --------------------------------------------------------------------
+
+
+async def test_missed_close_is_caught_up_from_that_days_last_sync(
+    service, fake_portfolio, fake_quotes, clock, engine
+):
+    await service.sync()  # Thursday; close_day never runs
+    clock.now = FRI_10AM_ET
+    fake_portfolio.positions = [position(), position("MSFT", "10", "102")]
+    fake_quotes.quotes = {
+        "AAPL": quote(ts=clock.now),
+        "MSFT": quote("MSFT", "105", "100", ts=clock.now),
+    }
+    v = await service.sync()
+    assert by_symbol(v, "MSFT").day_pnl == D("30")
+    assert v.baseline_approximate is False and v.day_pnl_complete is True
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).pnl == D("50")
+
+
+async def test_catch_up_runs_once(service, fake_quotes, clock, engine):
+    await service.sync()
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(ts=clock.now)}
+    await service.sync()
+    await service.sync()
+    assert count(engine, DailyPnl) == 1
+
+
+async def test_catch_up_with_failing_realized_holds_the_result_back(
+    service, fake_portfolio, fake_quotes, clock, engine
+):
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    await service.sync()
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(ts=clock.now)}
+    await service.sync()
+    assert count(engine, DailyPnl) == 0
+    fake_portfolio.fail_realized_with(None)
+    await service.sync()
+    assert count(engine, DailyPnl) == 1
+
+
+async def test_session_with_no_sync_at_all_gives_an_approximate_baseline(
+    make_service, fake_portfolio, fake_quotes, clock, engine
+):
+    clock.now = WED_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(ts=clock.now)}
+    service = make_service()
+    await service.sync()
+    service.close_day(WED)
+    clock.now = FRI_10AM_ET  # Thursday was missed entirely
+    fake_portfolio.positions = [position(), position("MSFT", "10", "102")]
+    fake_quotes.quotes = {
+        "AAPL": quote(ts=clock.now),
+        "MSFT": quote("MSFT", "105", "100", ts=clock.now),
+    }
+    v = await service.sync()
+    assert v.baseline_approximate is True and v.day_pnl_complete is False
+    assert by_symbol(v, "MSFT").day_pnl == D("50")  # first-run rule: day move, not from cost
+    assert make_service().view() == v
+    again = await make_service().sync()
+    assert again.baseline_approximate is True and again.day_pnl_complete is False
+    service.close_day(FRI)
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, FRI).complete is False
 
 
 # --- non-trading days --------------------------------------------------------------------
@@ -539,13 +868,20 @@ async def test_weekend_view_keeps_last_trading_day(
     assert v.day_pnl == friday.day_pnl and v.equity == friday.equity
     assert service.view().day_pnl == friday.day_pnl
     assert v.is_stale is False
+    assert v.trading_day == FRI
     assert count_baselines(engine) == 1
 
 
 async def test_first_run_on_a_weekend_writes_no_baseline(service, saturday_clock, engine):
     v = await service.sync()
-    assert v.equity == D("100000") and v.day_pnl_pct == D("0")
+    assert v.equity == D("100000") and v.day_pnl == D("50")
+    assert v.baseline_equity is None and v.day_pnl_pct is None
     assert count_baselines(engine) == 0
+
+
+async def test_zero_pnl_with_no_baseline_stays_zero(service, saturday_clock, fake_quotes):
+    fake_quotes.quotes = {"AAPL": quote(price="100")}
+    assert (await service.sync()).day_pnl_pct == D("0")
 
 
 async def test_holiday_writes_no_baseline(service, clock, engine):
@@ -641,6 +977,34 @@ async def test_all_cash_account_is_not_stale(service, fake_portfolio, clock):
     assert v.is_stale is False and v.open_day_pnl == D("0")
 
 
+# --- view identity -----------------------------------------------------------------------
+
+
+async def test_view_says_which_day_and_baseline(service, fake_portfolio):
+    await service.sync()
+    fake_portfolio.add_cash(D("5000"))
+    v = await service.sync()
+    assert v.trading_day == THU and v.baseline_equity == D("100000")
+
+
+async def test_trading_day_is_the_last_session_on_a_weekend(service, saturday_clock):
+    assert (await service.sync()).trading_day == FRI
+
+
+async def test_empty_view_is_labelled_and_not_complete(service):
+    v = service.view()
+    assert v.trading_day == THU and v.baseline_equity is None
+    assert v.day_pnl_complete is False and v.realized_failed is False
+
+
+async def test_realized_failed_is_separate_from_stale(service, fake_portfolio, clock):
+    clock.now = datetime(2026, 11, 5, 22, 0, tzinfo=UTC)  # after the close
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    v = await service.sync()
+    assert v.realized_failed is True and v.is_stale is False
+    assert v.day_pnl_complete is False
+
+
 # --- storage -----------------------------------------------------------------------------
 
 
@@ -650,8 +1014,9 @@ async def test_storage_keeps_decimals_as_strings_and_utc_times(service, fake_por
     with session_scope(engine) as s:
         baseline = s.get(DailyBaseline, THU)
         assert baseline.equity == D("100000")
-        lot = json.loads(baseline.positions_json)[0]
+        lot = json.loads(baseline.positions_json)["lots"][0]
         assert lot["qty"] == "0.123456" and lot["close"] == "100"
+        assert lot["avg_cost"] == "90.10"
         snapshot = s.scalars(select(HoldingsSnapshot)).one()
         assert snapshot.ts == v.synced_at and snapshot.ts.tzinfo is not None
         stored = json.loads(snapshot.payload_json)
