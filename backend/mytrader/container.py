@@ -1,0 +1,304 @@
+"""Wires the services together and owns what they share: the job lock, the auth pause and the
+live updates. The demo and real apps differ only in what is passed to the constructor."""
+import asyncio
+import logging
+import tempfile
+from collections.abc import Callable, Sequence
+from contextlib import suppress
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import Engine, select
+
+from mytrader import config
+from mytrader.ai.ledger import AiLedger
+from mytrader.alerts.channels import DesktopChannel, LogChannel, NtfyChannel
+from mytrader.alerts.dispatcher import AlertDispatcher
+from mytrader.alerts.rules import AlertMonitor
+from mytrader.api.serialize import to_json
+from mytrader.api.ws import Hub
+from mytrader.config import REPO_ROOT, Settings, load_settings
+from mytrader.db import make_engine, session_scope
+from mytrader.engine.regime import RegimeService
+from mytrader.models import Quote
+from mytrader.portfolio.calendar import NY, is_market_open, sessions_between, xnys
+from mytrader.portfolio.goals import GoalsView, compute_goals, from_rows
+from mytrader.portfolio.service import PortfolioService
+from mytrader.portfolio.stream import QuoteStream, Throttle
+from mytrader.portfolio.tables import DailyPnl
+from mytrader.providers.alpaca import AlpacaProvider
+from mytrader.providers.demo import DemoMarket, demo_accounts, demo_positions
+from mytrader.providers.fake import FakePortfolioProvider
+from mytrader.providers.robinhood_auth import background_session
+from mytrader.providers.robinhood_mcp import RobinhoodMcpProvider
+from mytrader.providers.status import StatusRegistry
+from mytrader.providers.yahoo import YahooProvider
+from mytrader.scheduler import Scheduler
+
+log = logging.getLogger(__name__)
+
+LOGIN_COMMAND = "python -m mytrader.robinhood_login"
+BROADCAST_EVERY = 1.0  # seconds; ticks arrive far faster than a screen needs them
+STARTUP_WAIT = 2.0  # seconds to hold startup for the first numbers; a slow source does not block
+HISTORY_DAYS = 45  # covers the current month and a week that began in the one before
+STATE_KINDS = ("portfolio", "goals", "regime", "status")
+DEMO_DAY_PCTS = ("0.8", "-0.3", "1.4", "0.5", "-0.6", "2.1", "0.2")
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def database_url(url: str) -> str:
+    """A relative SQLite path is under the repo, so the data does not depend on the cwd."""
+    prefix = "sqlite:///"
+    if url.startswith(prefix) and ":memory:" not in url:
+        path = Path(url.removeprefix(prefix))
+        if not path.is_absolute():
+            return prefix + str(REPO_ROOT / path)
+    return url
+
+
+def demo_clock() -> Callable[[], datetime]:
+    """Real seconds from an hour into the latest session, so the demo moves at any hour."""
+    today = utc_now().astimezone(NY).date().isoformat()
+    session = xnys().date_to_session(today, direction="previous")
+    start = xnys().session_open(session).to_pydatetime() + timedelta(hours=1)
+    began = utc_now()
+    return lambda: start + (utc_now() - began)
+
+
+class Container:
+    def __init__(
+        self,
+        settings: Settings,
+        engine: Engine,
+        portfolio_provider: Any,
+        quote_provider: Any,
+        bar_provider: Any,
+        yahoo: Any,
+        channels: Sequence,
+        *,
+        clock: Callable[[], datetime],
+        config_path: Path,
+        demo: bool = False,
+    ) -> None:
+        self.settings = settings
+        self.engine = engine
+        self.portfolio_provider = portfolio_provider
+        self.quote_provider = quote_provider
+        self.yahoo = yahoo
+        self.clock = clock
+        self.config_path = config_path
+        self.demo = demo
+        self.status = StatusRegistry()
+        self.portfolio = PortfolioService(
+            engine, portfolio_provider, quote_provider, self.status, settings, clock
+        )
+        self.regime = RegimeService(bar_provider, quote_provider, yahoo, self.status, settings, clock)
+        self.dispatcher = AlertDispatcher(channels, settings, clock)
+        self.monitor = AlertMonitor(self.dispatcher)
+        self.ledger = AiLedger(engine, settings, clock)
+        self.hub = Hub()
+        self.stream = QuoteStream(quote_provider, self.on_quote, self.status)
+        self.throttle = Throttle(BROADCAST_EVERY, self._broadcast_prices)
+        self.scheduler = Scheduler(self, clock)
+        self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
+        self._job_lock = asyncio.Lock()  # sync and close_day must never overlap
+        self._runner: asyncio.Task | None = None
+
+    @classmethod
+    def demo(
+        cls,
+        settings: Settings | None = None,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        channels: Sequence | None = None,
+        config_path: Path | None = None,
+    ) -> "Container":
+        """Sample data in a throwaway folder: the real database and config.yaml stay untouched."""
+        settings = settings or load_settings(use_env_file=False)
+        clock = clock or demo_clock()
+        scratch = tempfile.TemporaryDirectory(prefix="mytrader-demo-")
+        market = DemoMarket(clock)
+        container = cls(
+            settings,
+            make_engine(f"sqlite:///{scratch.name}/demo.db"),
+            FakePortfolioProvider(demo_accounts(clock()), demo_positions()),
+            market,
+            market,
+            market,
+            [LogChannel()] if channels is None else channels,
+            clock=clock,
+            config_path=config_path or Path(scratch.name) / "config.yaml",
+            demo=True,
+        )
+        container._scratch = scratch  # removed with the container
+        container._seed_demo_history()
+        return container
+
+    @classmethod
+    def real(cls, settings: Settings, config_path: Path | None = None) -> "Container":
+        alpaca = AlpacaProvider(
+            settings.alpaca_api_key, settings.alpaca_api_secret, settings.market.history_feed
+        )
+        port = settings.robinhood.callback_port
+        return cls(
+            settings,
+            make_engine(database_url(settings.database_url)),
+            RobinhoodMcpProvider(lambda: background_session(port)),
+            alpaca,
+            alpaca,
+            YahooProvider(),
+            [DesktopChannel(), NtfyChannel(settings.ntfy_topic)],
+            clock=utc_now,
+            config_path=config_path or config.DEFAULT_CONFIG_PATH,
+        )
+
+    def _seed_demo_history(self) -> None:
+        today = self._today()
+        first = min(today.replace(day=1), today - timedelta(days=today.weekday()))
+        equity = demo_accounts(self.clock())[0].equity
+        with session_scope(self.engine) as session:
+            for index, day in enumerate(sessions_between(first, today - timedelta(days=1))):
+                pct = Decimal(DEMO_DAY_PCTS[index % len(DEMO_DAY_PCTS)])
+                session.add(DailyPnl(
+                    day=day, pnl=equity * pct / 100, pct=pct, equity_start=equity, complete=True
+                ))
+
+    # --- lifecycle ------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        self._runner = asyncio.create_task(self.scheduler.run())
+        with suppress(TimeoutError):
+            await asyncio.wait_for(self.scheduler.primed.wait(), STARTUP_WAIT)
+
+    async def stop(self) -> None:
+        runner, self._runner = self._runner, None
+        if runner is not None:
+            runner.cancel()
+            with suppress(asyncio.CancelledError):
+                await runner
+        self.throttle.cancel()
+        await self.stream.stop()
+
+    # --- jobs -----------------------------------------------------------------------------
+
+    async def tick(self) -> bool:
+        """One portfolio sync, then alerts and live updates. True if the sync read its sources."""
+        return await self._sync()
+
+    async def close_session(self, day: date) -> bool:
+        """A sync, then close_day under the same lock. No good sync, no close: the next session's
+        first sync catches the day up."""
+        return await self._sync(lambda: self.portfolio.close_day(day))
+
+    async def _sync(self, then: Callable[[], None] | None = None) -> bool:
+        if self.auth_paused:
+            await self.monitor.auth_expired()  # sends only if earlier delivery failed
+            return False
+        try:
+            async with self._job_lock:
+                await self.portfolio.sync()
+                ok = self.portfolio.last_sync_ok
+                if ok and then is not None:
+                    then()
+        except Exception:
+            self.monitor.sync_failed()
+            raise
+        await self._after_sync(ok)
+        return ok
+
+    async def _after_sync(self, ok: bool) -> None:
+        robinhood = self.status.snapshot().get("robinhood")
+        if robinhood is not None and robinhood.state == "reauth":
+            self.auth_paused = True
+            await self.monitor.auth_expired()
+        elif robinhood is not None and robinhood.state == "live":
+            self.monitor.auth_ok()
+        if ok:
+            await self.monitor.evaluate(self.goals_view(), self._today())
+        else:
+            self.monitor.sync_failed()
+        await self.publish("portfolio", "goals", "status")
+
+    async def refresh_regime(self) -> None:
+        await self.regime.refresh()
+        await self.publish("regime", "status")
+
+    async def follow_holdings(self) -> None:
+        await self.stream.ensure([p.symbol for p in self.portfolio.view().positions])
+
+    async def stop_stream(self) -> None:
+        await self.stream.stop()
+
+    def reconnect(self) -> str:
+        """Let the next sync try Robinhood again. Signing in is the user's step, in a terminal;
+        the server never opens a browser. The alert stays spent until Robinhood answers, so
+        pressing this before the sign-in finishes does not alert twice."""
+        self.auth_paused = False
+        return LOGIN_COMMAND
+
+    # --- live updates ---------------------------------------------------------------------
+
+    def on_quote(self, quote: Quote) -> None:
+        if self.portfolio.apply_tick(quote):
+            self.throttle.trigger()
+
+    async def _broadcast_prices(self) -> None:
+        await self.publish("portfolio", "goals")
+
+    async def publish(self, *kinds: str) -> None:
+        if self.hub.clients:
+            for kind in kinds:
+                await self.hub.broadcast(self.message(kind))
+
+    def message(self, kind: str) -> dict:
+        getters = {
+            "portfolio": self.portfolio.view,
+            "goals": self.goals_view,
+            "regime": lambda: self.regime.last,
+            "status": self.status_view,
+        }
+        return {"type": kind, "data": to_json(getters[kind]())}
+
+    def state_messages(self) -> list[dict]:
+        return [self.message(kind) for kind in STATE_KINDS]
+
+    # --- views ----------------------------------------------------------------------------
+
+    def _today(self) -> date:
+        return self.clock().astimezone(NY).date()
+
+    def goals_view(self) -> GoalsView:
+        """A stored daily_pnl row is final. Without one, today comes from a view of today; a
+        view still showing an earlier session says nothing about today."""
+        view = self.portfolio.view()
+        today = self._today()
+        since = today - timedelta(days=HISTORY_DAYS)
+        with session_scope(self.engine) as session:
+            rows = session.scalars(select(DailyPnl).where(DailyPnl.day >= since)).all()
+            history = from_rows(rows)
+            stored_equity = next((r.equity_start for r in rows if r.day == today), None)
+        stored = next((r for r in history if r.day == today), None)
+        if stored is not None:
+            pnl, equity, complete = stored.pnl, stored_equity, stored.complete
+        elif view.trading_day == today:
+            pnl, equity = view.day_pnl, view.baseline_equity
+            complete = view.day_pnl_complete and not view.baseline_approximate
+        else:
+            pnl, equity, complete = None, view.baseline_equity, False
+        return compute_goals(history, pnl, equity, today, self.settings, complete)
+
+    def status_view(self) -> dict:
+        return {
+            "sources": self.status.snapshot(),
+            "jobs": dict(self.scheduler.status),
+            "stream": {"state": self.stream.state, "detail": self.stream.detail},
+            "market_open": is_market_open(self.clock()),
+            "robinhood_paused": self.auth_paused,
+            "reconnect_command": LOGIN_COMMAND,
+            "demo": self.demo,
+        }

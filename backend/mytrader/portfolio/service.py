@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from mytrader.config import Settings
 from mytrader.db import Base, session_scope
 from mytrader.models import AccountSnapshot, Position, Quote
+from mytrader.portfolio.calendar import is_market_open as _market_open
 from mytrader.portfolio.calendar import xnys
 from mytrader.portfolio.pnl import held_overnight, position_day_pnl
 from mytrader.portfolio.tables import DailyBaseline, DailyPnl, HoldingsSnapshot
@@ -147,14 +148,6 @@ def _trading_day(moment: datetime) -> date:
     """The New York date if it is a session, else the last session before it."""
     day = _ny_date(moment).isoformat()
     return _xnys().date_to_session(day, direction="previous").date()
-
-
-def _market_open(moment: datetime) -> bool:
-    day = _ny_date(moment)
-    if not _is_session(day):
-        return False
-    session = day.isoformat()
-    return _xnys().session_open(session) <= moment < _xnys().session_close(session)
 
 
 def _ny_day_bounds(day: date) -> tuple[datetime, datetime]:

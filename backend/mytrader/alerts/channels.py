@@ -8,6 +8,8 @@ from urllib.parse import quote
 
 import httpx
 
+log = logging.getLogger(__name__)
+
 # httpx logs every request URL at INFO, and the ntfy URL contains the secret topic.
 for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
@@ -24,6 +26,13 @@ class Deliverable(Protocol):
     title: str
     body: str
     priority: str
+
+
+class LogChannel:
+    """Demo mode: an alert goes to the log and nowhere else."""
+
+    async def deliver(self, alert: Deliverable) -> None:
+        log.info("alert: %s: %s", alert.title, alert.body)
 
 
 class DesktopChannel:

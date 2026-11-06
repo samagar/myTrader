@@ -21,6 +21,7 @@ class FakePortfolioProvider:
         self._realized_error: Exception | None = None
         self._realized_error_day: date | None = None
         self.realized_days: list[date] = []
+        self.sync_calls = 0  # every sync starts with get_accounts
 
     def fail_with(self, exc: Exception | None) -> None:
         """Make every call raise exc; pass None to recover."""
@@ -44,6 +45,7 @@ class FakePortfolioProvider:
             raise self._error
 
     async def get_accounts(self) -> list[AccountSnapshot]:
+        self.sync_calls += 1
         self._check()
         return list(self.accounts)
 
