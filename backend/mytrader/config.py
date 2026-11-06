@@ -1,9 +1,10 @@
+from datetime import time
 from decimal import Decimal
 from typing import Literal
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -26,12 +27,29 @@ class Risk(BaseModel):
 class Alerts(BaseModel):
     max_per_hour: int = 6
     cooldown_minutes: int = 30
+    quiet_start: str | None = None  # "HH:MM", New York local time; may cross midnight
+    quiet_end: str | None = None
+
+    @field_validator("quiet_start", "quiet_end")
+    @classmethod
+    def _hhmm(cls, v: str | None) -> str | None:
+        if v is not None:
+            time.fromisoformat(v)
+            if len(v) != 5 or v[2] != ":":
+                raise ValueError("must be HH:MM")
+        return v
+
+
+class ModelPrice(BaseModel):
+    input_per_mtok: Decimal
+    output_per_mtok: Decimal
 
 
 class AI(BaseModel):
     monthly_budget_usd: Decimal = Decimal("20")
     warn_pct: int = 80
     pause_pct: int = 100
+    prices: dict[str, ModelPrice] = {}  # keyed by model ID; empty until an AI feature ships
 
 
 class Market(BaseModel):
