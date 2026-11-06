@@ -19,7 +19,14 @@ from mytrader.alerts.dispatcher import AlertDispatcher
 from mytrader.alerts.rules import AlertMonitor
 from mytrader.api.serialize import to_json
 from mytrader.api.ws import Hub
-from mytrader.config import REPO_ROOT, Settings, load_settings
+from mytrader.config import (
+    REPO_ROOT,
+    Settings,
+    apply_patch,
+    load_settings,
+    save_patch,
+    validate_patch,
+)
 from mytrader.db import make_engine, session_scope
 from mytrader.engine.regime import RegimeService
 from mytrader.models import Quote
@@ -240,6 +247,12 @@ class Container:
         pressing this before the sign-in finishes does not alert twice."""
         self.auth_paused = False
         return LOGIN_COMMAND
+
+    def update_settings(self, patch: Any) -> None:
+        """Validate, save, then apply: a change that cannot be saved does not take effect."""
+        sections = validate_patch(self.settings, patch)
+        save_patch(self.config_path, sections, patch)
+        apply_patch(self.settings, sections)
 
     # --- live updates ---------------------------------------------------------------------
 

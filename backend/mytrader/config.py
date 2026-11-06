@@ -1,16 +1,20 @@
+import os
+import tempfile
 from datetime import time
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yaml"
 ENV_FILE = REPO_ROOT / ".env"
 SECRET_KEYS = ("alpaca_api_key", "alpaca_api_secret", "ntfy_topic")
+EDITABLE_SECTIONS = ("goals", "risk", "alerts", "ai")  # the rest needs a restart, or is unsafe
+PUBLIC_SECTIONS = (*EDITABLE_SECTIONS, "market", "server", "robinhood")
 
 
 class Goals(BaseModel):
@@ -111,3 +115,74 @@ def load_settings(path: Path | None = None, *, use_env_file: bool = True) -> Set
             f"{cfg}: secrets must live in .env, not config.yaml; remove: {', '.join(found)}"
         )
     return Settings(_env_file=ENV_FILE if use_env_file else None, **data)
+
+
+class SettingsRejected(ValueError):
+    """A settings change failed. `problems` names fields only and never repeats the input."""
+
+    def __init__(self, problems: list[dict[str, Any]]) -> None:
+        super().__init__("settings rejected")
+        self.problems = problems
+
+
+def public_settings(settings: Settings) -> dict[str, Any]:
+    """Settings the UI may see: no secrets, no database location."""
+    return {name: getattr(settings, name).model_dump() for name in PUBLIC_SECTIONS}
+
+
+def _problem(where: list[Any], message: str) -> dict[str, Any]:
+    return {"loc": where, "msg": message}
+
+
+def validate_patch(settings: Settings, patch: Any) -> dict[str, BaseModel]:
+    """Each changed section as it would be after the patch, checked by its Settings model.
+    Nothing is applied unless every part passes."""
+    if not isinstance(patch, dict):
+        raise SettingsRejected([_problem([], "Send an object of settings sections.")])
+    problems: list[dict[str, Any]] = []
+    sections: dict[str, BaseModel] = {}
+    for name, changes in patch.items():
+        if name.lower() in SECRET_KEYS:
+            problems.append(_problem([name], "Secrets belong in .env."))
+        elif name not in EDITABLE_SECTIONS:
+            problems.append(_problem([name], "This setting cannot be changed here."))
+        elif not isinstance(changes, dict):
+            problems.append(_problem([name], "Send an object of fields."))
+        else:
+            current = getattr(settings, name)
+            unknown = [key for key in changes if key not in type(current).model_fields]
+            problems += [_problem([name, key], "Unknown setting.") for key in unknown]
+            try:
+                sections[name] = type(current).model_validate({**current.model_dump(), **changes})
+            except ValidationError as exc:
+                errors = exc.errors(include_input=False, include_url=False, include_context=False)
+                problems += [_problem([name, *e["loc"]], e["msg"]) for e in errors]
+    if problems:
+        raise SettingsRejected(problems)
+    return sections
+
+
+def save_patch(path: Path, sections: dict[str, BaseModel], patch: dict[str, dict]) -> None:
+    """Write the changed fields into config.yaml, all at once or not at all."""
+    data = (yaml.safe_load(path.read_text()) or {}) if path.is_file() else {}
+    for name, changes in patch.items():
+        dumped = sections[name].model_dump(mode="json")
+        data[name] = {**(data.get(name) or {}), **{key: dumped[key] for key in changes}}
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".yaml")
+    try:
+        with os.fdopen(handle, "w") as file:
+            yaml.safe_dump(data, file, sort_keys=False)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        os.unlink(temp)
+        raise
+
+
+def apply_patch(settings: Settings, sections: dict[str, BaseModel]) -> None:
+    """Update the live sections in place: the dispatcher and ledger hold references to them."""
+    for name, section in sections.items():
+        current = getattr(settings, name)
+        for field in type(section).model_fields:
+            setattr(current, field, getattr(section, field))

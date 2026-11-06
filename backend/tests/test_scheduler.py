@@ -254,6 +254,25 @@ async def test_close_day_never_overlaps_a_sync(container, clock, monkeypatch):
     assert closed == [THU]
 
 
+async def test_sync_and_close_both_hold_the_job_lock(container, monkeypatch):
+    held = []
+    sync, close_day = container.portfolio.sync, container.portfolio.close_day
+
+    async def spy_sync():
+        held.append(container._job_lock.locked())
+        return await sync()
+
+    def spy_close(day):
+        held.append(container._job_lock.locked())
+        close_day(day)
+
+    monkeypatch.setattr(container.portfolio, "sync", spy_sync)
+    monkeypatch.setattr(container.portfolio, "close_day", spy_close)
+    await container.tick()
+    await container.close_session(THU)
+    assert held == [True, True, True]
+
+
 async def test_close_failure_is_retried(scheduler, clock, container, monkeypatch):
     clock.now = THU_1605_ET
     real = container.portfolio.close_day
@@ -711,3 +730,19 @@ def test_relative_database_is_anchored_to_the_repo(monkeypatch, tmp_path):
 
     assert database_url("sqlite:///data/mytrader.db") == f"sqlite:///{REPO_ROOT}/data/mytrader.db"
     assert database_url(f"sqlite:///{tmp_path}/x.db") == f"sqlite:///{tmp_path}/x.db"
+
+
+async def test_run_loop_outlives_a_failing_pass(scheduler, monkeypatch):
+    passes = []
+
+    async def broken():
+        passes.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(scheduler, "run_due", broken)
+    monkeypatch.setattr(scheduler_module, "POLL_SECONDS", 0)
+    task = asyncio.create_task(scheduler.run())
+    for _ in range(200):
+        await asyncio.sleep(0)
+    task.cancel()
+    assert len(passes) >= 3

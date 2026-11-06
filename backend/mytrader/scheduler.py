@@ -65,7 +65,7 @@ class Scheduler:
     async def run(self) -> None:
         await self.prime()
         while True:
-            await self.run_due()
+            await self._run_quietly(self.run_due)
             await asyncio.sleep(POLL_SECONDS)
 
     async def prime(self) -> None:
