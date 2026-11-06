@@ -20,12 +20,20 @@ function geometry(points: EquityPoint[]) {
 }
 
 /** Account value over time. It includes deposits, so the line is neutral rather than green or red. */
-export function EquityChart({ data, rangeLabel }: { data: ChartData; rangeLabel: string }) {
+export function EquityChart({
+  data, rangeLabel, liveEquity, today,
+}: { data: ChartData; rangeLabel: string; liveEquity?: string | null; today?: string }) {
   if (data.state === "loading") return <p className="muted chart-empty">Loading account value.</p>;
   if (data.state === "error") {
     return <p className="muted chart-empty">{"Couldn't load account value history."}</p>;
   }
-  const points = data.points.filter((p) => Number.isFinite(Number(p.equity)));
+  const stored = data.points.filter((p) => Number.isFinite(Number(p.equity)));
+  // Stored rows are start-of-day. When live equity is known it ends the chart, so the chart and
+  // the header agree; it replaces today's start-of-day row.
+  const hasNow = liveEquity != null && Number.isFinite(Number(liveEquity)) && !!today;
+  const points = hasNow
+    ? [...stored.filter((p) => p.day !== today), { day: today!, equity: liveEquity! }]
+    : stored;
   if (points.length === 0) {
     return (
       <p className="muted chart-empty">
@@ -40,7 +48,7 @@ export function EquityChart({ data, rangeLabel }: { data: ChartData; rangeLabel:
   const summary =
     points.length === 1
       ? `Account value, ${rangeLabel}: ${formatMoney(first.equity)} on ${formatDay(first.day)}, one day recorded.`
-      : `Account value, ${rangeLabel}: from ${formatMoney(first.equity)} on ${formatDay(first.day)} to ${formatMoney(last.equity)} on ${formatDay(last.day)}.`;
+      : `Account value, ${rangeLabel}: from ${formatMoney(first.equity)} on ${formatDay(first.day)} to ${formatMoney(last.equity)} ${hasNow ? "now" : `on ${formatDay(last.day)}`}.`;
   const end = spots[spots.length - 1];
   return (
     <figure className="chart">
@@ -61,7 +69,7 @@ export function EquityChart({ data, rangeLabel }: { data: ChartData; rangeLabel:
         {points.length === 2 && <span className="muted">Two days recorded</span>}
         {points.length === 1 && <span className="muted">One day recorded</span>}
         <span>
-          {formatDay(last.day)} <strong>{formatMoney(last.equity)}</strong>
+          {hasNow ? "now" : formatDay(last.day)} <strong>{formatMoney(last.equity)}</strong>
         </span>
       </figcaption>
     </figure>

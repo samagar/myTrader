@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatMoney, formatPct, formatQty, minusWhole } from "./format";
+import { formatMoney, formatPct, formatPoints, formatQty, minusWhole } from "./format";
 
 describe("formatMoney", () => {
   test("signed money uses a true minus", () => {
@@ -72,5 +72,13 @@ describe("formatQty", () => {
     expect(formatQty("1200")).toBe("1,200");
     expect(formatQty("-5")).toBe("−5");
     expect(formatQty(null)).toBe("—");
+  });
+});
+
+describe("formatPoints", () => {
+  test("signed points with a true minus", () => {
+    expect(formatPoints("-0.5")).toBe("−0.5");
+    expect(formatPoints("1.25")).toBe("+1.25");
+    expect(formatPoints(null)).toBe("—");
   });
 });

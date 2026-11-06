@@ -81,7 +81,7 @@ function Equity({ live }: { live: LiveState }) {
       </div>
       <h3 className="chart-title">Account value</h3>
       <p className="lbl chart-note">Includes deposits and withdrawals.</p>
-      <EquityChart data={history} rangeLabel={range.words} />
+      <EquityChart data={history} rangeLabel={range.words} liveEquity={p?.equity} today={p?.trading_day} />
     </section>
   );
 }

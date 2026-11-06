@@ -89,3 +89,9 @@ export function magnitude(v: string | null | undefined): number | null {
   const p = parse(v);
   return p ? Number(`${p.int}.${p.frac || "0"}`) : null;
 }
+
+/** A signed change in index points, like "−0.5" or "+1.25". Unknown is a dash. */
+export function formatPoints(v: string | null | undefined): string {
+  const out = formatMoney(v, { signed: true, cents: true });
+  return out === DASH ? out : out.replace("$", "").replace(/(\.\d)0$/, "$1");
+}

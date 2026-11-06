@@ -107,6 +107,26 @@ describe("Home equity", () => {
   });
 });
 
+describe("Home chart live point", () => {
+  test("known equity ends the chart at live equity labelled now", async () => {
+    render(<Home live={live()} />);
+    const img = await screen.findByRole("img", { name: /account value/i });
+    expect(img.getAttribute("aria-label")).toContain("$50,650");
+    const fig = img.closest("figure")!;
+    expect(fig).toHaveTextContent("now");
+    expect(fig).toHaveTextContent("$50,650");
+    expect(fig).not.toHaveTextContent("$50,000"); // start-of-day row for today is replaced
+  });
+
+  test("unknown equity leaves the stored points alone, with no now label", async () => {
+    render(<Home live={live({ portfolio: portfolio({ equity: null }) })} />);
+    const img = await screen.findByRole("img", { name: /account value/i });
+    const fig = img.closest("figure")!;
+    expect(fig).not.toHaveTextContent("now");
+    expect(fig).toHaveTextContent("$50,000");
+  });
+});
+
 describe("Home heatmap", () => {
   test("unknown session is a distinct dash cell, never 0", () => {
     render(<Home live={live()} />);
@@ -138,6 +158,8 @@ describe("Home regime", () => {
     const banner = screen.getByRole("region", { name: /market read/i });
     expect(within(banner).getByText(/Trend up/)).toBeInTheDocument();
     expect(banner).toHaveTextContent("SPY above VWAP");
+    expect(banner).toHaveTextContent("VIX 14.2 (−0.5 pts)");
+    expect(banner).not.toHaveTextContent("%");
   });
 
   test("no regime yet says so", () => {

@@ -1,5 +1,5 @@
 import type { Regime } from "../api/types";
-import { formatPct } from "../lib/format";
+import { formatPoints } from "../lib/format";
 
 const MARK = { "Trend up": "▲", "Trend down": "▼", Choppy: "◆" } as const;
 const TONE = { "Trend up": "up", "Trend down": "down", Choppy: "muted" } as const;
@@ -21,7 +21,7 @@ export function RegimeBanner({ regime }: { regime: Regime | null }) {
           {regime.vix && (
             <span className="lbl">
               VIX {regime.vix}
-              {regime.vix_change ? ` (${formatPct(regime.vix_change, { signed: true })})` : ""}
+              {regime.vix_change ? ` (${formatPoints(regime.vix_change)} pts)` : ""}
             </span>
           )}
           {regime.sectors_up != null && <span className="lbl">{regime.sectors_up} of 11 sectors up</span>}
