@@ -405,3 +405,65 @@ async def test_many_stops_do_not_add_up():
         with pytest.raises(asyncio.CancelledError):
             await task
     assert await _other_tasks() == set()
+
+
+class RejectingData(FakeData):
+    """Alpaca answers 400 to a whole snapshot request if any symbol's format is invalid."""
+
+    def __init__(self, snapshots, rejected):
+        super().__init__(snapshots=snapshots)
+        self.rejected = set(rejected)
+        self.requests = []
+
+    def get_stock_snapshot(self, req):
+        from alpaca.common.exceptions import APIError
+
+        self.requests.append(list(req.symbol_or_symbols))
+        if self.rejected & set(req.symbol_or_symbols):
+            resp = SimpleNamespace(status_code=400, text="")
+            raise APIError('{"message": "invalid symbol"}', SimpleNamespace(response=resp))
+        return super().get_stock_snapshot(req)
+
+
+async def test_one_rejected_symbol_does_not_lose_the_other_quotes():
+    data = RejectingData({"AAPL": _snap(200, 190), "MSFT": _snap(400, 390)}, {"ABCD^"})
+    quotes = await make(data).get_quotes(["AAPL", "ABCD^", "MSFT"])
+    assert set(quotes) == {"AAPL", "MSFT"}
+
+
+async def test_a_rejected_symbol_is_not_requested_again():
+    data = RejectingData({"AAPL": _snap(200, 190)}, {"ABCD^"})
+    provider = make(data)
+    await provider.get_quotes(["AAPL", "ABCD^"])
+    data.requests.clear()
+    await provider.get_quotes(["AAPL", "ABCD^"])
+    assert data.requests == [["AAPL"]]
+
+
+async def test_a_rejected_symbol_is_logged_by_name(caplog):
+    data = RejectingData({"AAPL": _snap(200, 190)}, {"ABCD^"})
+    await make(data).get_quotes(["AAPL", "ABCD^"])
+    assert "ABCD^" in caplog.text
+
+
+async def test_stream_does_not_subscribe_a_rejected_symbol():
+    data = RejectingData({"AAPL": _snap(200, 190)}, {"ABCD^"})
+    subscribed = []
+
+    class Stream:
+        def subscribe_trades(self, handler, *symbols):
+            subscribed.extend(symbols)
+
+        def run(self):
+            raise asyncio.CancelledError
+
+        def stop(self):
+            pass
+
+    provider = AlpacaProvider("k", "s", "sip", client=data, clock=lambda: NOW,
+                              stream_factory=Stream)
+    stream = provider.stream_quotes(["AAPL", "ABCD^"])
+    with pytest.raises((asyncio.CancelledError, StopAsyncIteration)):
+        await asyncio.wait_for(stream.__anext__(), 1)
+    await stream.aclose()
+    assert subscribed == ["AAPL"]

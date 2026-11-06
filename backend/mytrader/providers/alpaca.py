@@ -79,6 +79,10 @@ class FatalProviderError(ProviderError):
     """Keys or plan rejected: retrying will not help."""
 
 
+class _BadRequest(ProviderError):
+    """Alpaca refused the request itself: for a snapshot, a symbol format it doesn't accept."""
+
+
 def _wrap(exc: Exception) -> ProviderError:
     """Turn an alpaca-py failure into a ProviderError that never contains key material."""
     if isinstance(exc, ProviderError):
@@ -92,6 +96,8 @@ def _wrap(exc: Exception) -> ProviderError:
             f"Alpaca rejected the API keys (HTTP {status}). Check ALPACA_API_KEY and "
             "ALPACA_API_SECRET in .env."
         )
+    if status == 400:
+        return _BadRequest("Alpaca request failed (HTTP 400).")
     if status is not None:
         return ProviderError(f"Alpaca request failed (HTTP {status}).")
     return ProviderError(f"Alpaca request failed ({type(exc).__name__}).")
@@ -117,6 +123,7 @@ class AlpacaProvider:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._stream_factory = stream_factory
         self._sleep = sleep
+        self._rejected: set[str] = set()  # symbols Alpaca refuses, such as Robinhood's "ABCD^"
 
     def __repr__(self) -> str:  # never expose keys
         return f"AlpacaProvider(history_feed={self._history_feed!r})"
@@ -138,11 +145,7 @@ class AlpacaProvider:
     async def get_quotes(self, symbols: list[str]) -> dict[str, Quote]:
         if not symbols:
             return {}
-        from alpaca.data.enums import DataFeed
-        from alpaca.data.requests import StockSnapshotRequest
-
-        req = StockSnapshotRequest(symbol_or_symbols=list(symbols), feed=DataFeed.IEX)
-        snaps = await self._call(self._data().get_stock_snapshot, req)
+        snaps = await self._snapshots([s for s in symbols if s not in self._rejected])
         out: dict[str, Quote] = {}
         today_ny = self._clock().astimezone(NY).date()
         for sym, snap in snaps.items():
@@ -153,6 +156,24 @@ class AlpacaProvider:
                 continue
             out[sym] = Quote(sym, _dec(trade.price), prior, _utc(trade.timestamp))
         return out
+
+    async def _snapshots(self, symbols: list[str]) -> dict[str, Any]:
+        """One bad symbol fails a whole request, so halve a refused batch until it's isolated."""
+        if not symbols:
+            return {}
+        from alpaca.data.enums import DataFeed
+        from alpaca.data.requests import StockSnapshotRequest
+
+        req = StockSnapshotRequest(symbol_or_symbols=symbols, feed=DataFeed.IEX)
+        try:
+            return await self._call(self._data().get_stock_snapshot, req)
+        except _BadRequest:
+            if len(symbols) == 1:
+                self._rejected.add(symbols[0])
+                log.warning("Alpaca refused symbol %s; it will show no price", symbols[0])
+                return {}
+        half = len(symbols) // 2
+        return {**await self._snapshots(symbols[:half]), **await self._snapshots(symbols[half:])}
 
     @staticmethod
     def _prior_close(snap: Any, today_ny) -> Decimal | None:
@@ -263,7 +284,9 @@ class AlpacaProvider:
                     prior.update({s: q.prior_close for s, q in snaps.items()})
                     stream = self._new_stream()
                     state["stream"] = stream
-                    stream.subscribe_trades(handler, *symbols)
+                    stream.subscribe_trades(
+                        handler, *[s for s in symbols if s not in self._rejected]
+                    )
                     await asyncio.to_thread(stream.run)
                     reason = "stream ended unexpectedly"
                 except asyncio.CancelledError:
