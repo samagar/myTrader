@@ -117,9 +117,9 @@ def engine(tmp_path):
     return e
 
 
-def stats(trades, expectancy):
+def stats(trades, expectancy, worst_half="1"):
     z = D(0)
-    return SetupStats(trades, z, z, z, D(expectancy), z)
+    return SetupStats(trades, z, z, z, D(expectancy), z, D(worst_half))
 
 
 def test_unknown_setup_is_not_allowed(engine):
@@ -133,14 +133,25 @@ def test_gate_needs_100_trades(engine):
     assert is_live_allowed(engine, "orb_long")
 
 
-def test_gate_needs_positive_expectancy(engine):
-    save_stats(engine, "orb_long", stats(500, "0"))
+def test_gate_needs_a_real_margin(engine):
+    save_stats(engine, "orb_long", stats(500, "0.04"))
     assert not is_live_allowed(engine, "orb_long")
+    save_stats(engine, "orb_long", stats(500, "0.05"))
+    assert is_live_allowed(engine, "orb_long")
+
+
+def test_gate_needs_an_edge_in_both_halves(engine):
+    save_stats(engine, "orb_long", stats(500, "0.5", worst_half="-0.1"))
+    assert not is_live_allowed(engine, "orb_long")
+
+
+def test_worst_half_is_the_weaker_half():
+    assert summarize([result(x) for x in ("3", "3", "-1", "-1")]).worst_half_r == D(-1)
 
 
 # --- replay against real setups, on seeded random sessions --------------------------------
 
-DAYS = sessions_between(date(2026, 9, 1), date(2026, 10, 2))
+DAYS = sessions_between(date(2026, 8, 3), date(2026, 10, 2))
 
 
 def session_open_utc(day):
@@ -169,7 +180,7 @@ def history(seed=1):
         bars = random_day(rng, day, price)
         minutes += bars
         daily.append(Bar("X", bars[0].ts, bars[0].open, max(b.high for b in bars),
-                         min(b.low for b in bars), bars[-1].close, sum(b.volume for b in bars)))
+                         min(b.low for b in bars), bars[-1].close, 10 ** 6))
         price = bars[-1].close
     return minutes, daily
 
@@ -182,6 +193,8 @@ def naive_replay(setup, minutes, daily):
     order = sorted(days)
     fired = []
     for n, day in enumerate(order):
+        if n < 20:
+            continue  # the as-of liquidity filter needs 20 sessions of history
         hist = {d: session_volume_curve(days[d]) for d in order[max(0, n - 20):n]}
         for i, b in enumerate(days[day]):
             now = b.ts + timedelta(minutes=1)
@@ -207,8 +220,8 @@ def test_fast_replay_finds_the_same_triggers_as_stepping_every_bar(setup):
 def test_no_look_ahead_truncated_history_gives_same_early_trades():
     minutes, daily = history()
     full = replay_intraday("orb_long", "X", minutes, daily, S)
-    cut = minutes[: 390 * 18]
-    early = replay_intraday("orb_long", "X", cut, daily[:18], S)
+    cut = minutes[: 390 * 34]
+    early = replay_intraday("orb_long", "X", cut, daily[:34], S)
     assert early and early == full[: len(early)]
 
 
@@ -233,11 +246,11 @@ def test_swing_replay_trades_a_real_base_breakout():
     for n, day in enumerate(days):
         t = session_open_utc(day).replace(hour=4, minute=0)
         if n < 40:
-            daily.append(Bar("X", t, D(100), D("101"), D("99"), D(100), 1000))
+            daily.append(Bar("X", t, D(100), D("101"), D("99"), D(100), 10 ** 6))
         elif n == 40:
-            daily.append(Bar("X", t, D(100), D("104"), D("100"), D("103.5"), 5000))
+            daily.append(Bar("X", t, D(100), D("104"), D("100"), D("103.5"), 5 * 10 ** 6))
         else:
-            daily.append(Bar("X", t, D("101.2"), D("112"), D("101.1"), D("111"), 2000))
+            daily.append(Bar("X", t, D("101.2"), D("112"), D("101.1"), D("111"), 2 * 10 ** 6))
     results = replay_swing("base_breakout_long", "X", daily, S)
     assert len(results) == 1 and results[0].outcome == "target" and results[0].r_multiple > 0
 
@@ -262,3 +275,9 @@ def test_backtest_windows():
     now = datetime(2026, 11, 6, tzinfo=timezone.utc)
     assert window("orb_long", now)[0] == now - timedelta(days=365)
     assert window("base_breakout_long", now)[0] == datetime(2016, 1, 1, tzinfo=timezone.utc)
+
+
+def test_a_name_too_thin_at_the_time_is_not_tested():
+    minutes, daily = history()
+    thin = [Bar(b.symbol, b.ts, b.open, b.high, b.low, b.close, 100) for b in daily]
+    assert replay_intraday("orb_long", "X", minutes, thin, S) == []

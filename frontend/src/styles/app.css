@@ -193,7 +193,7 @@ h1, h2, h3 { font-family: var(--font-display); font-weight: 600; margin: 0; }
 /* Trade */
 .guard { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
 .guard b { color: var(--text); font-weight: 600; }
-.guard[data-state="paused"] strong { color: var(--down); }
+.guard[data-state="paused"] strong, .guard[data-state="stale"] strong { color: var(--down); }
 .guard[data-state="a_plus_only"] strong, .guard[data-state="unknown"] strong { color: var(--warning); }
 .guard-note { color: var(--warning); font-size: 13px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; }

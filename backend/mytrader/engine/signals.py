@@ -217,6 +217,10 @@ class SignalStore:
     def resolve_bar(self, bar: Bar) -> list[Signal]:
         return self._apply(bar.symbol, bar.open, bar.high, bar.low, bar.close, bar.ts, bar.ts + timedelta(minutes=1))
 
+    def resolve_daily(self, bar: Bar) -> list[Signal]:
+        """A whole day as one range, for days the app wasn't running."""
+        return self._apply(bar.symbol, bar.open, bar.high, bar.low, bar.close, bar.ts, bar.ts + timedelta(days=1))
+
     def expire(self, now: datetime) -> list[Signal]:
         """End untouched signals past valid_until and touched ones past their timeout."""
         with session_scope(self._engine) as session:

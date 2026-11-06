@@ -11,6 +11,7 @@ from mytrader.db import Base, session_scope
 from mytrader.portfolio.tables import DecimalText, UtcDateTime
 
 MIN_TRADES = 100
+MIN_EXPECTANCY = Decimal("0.05")  # a margin: tests on today's survivors run a little optimistic
 
 
 class SetupStatsRow(Base):
@@ -23,6 +24,7 @@ class SetupStatsRow(Base):
     avg_loss_r: Mapped[Decimal] = mapped_column(DecimalText)
     expectancy_r: Mapped[Decimal] = mapped_column(DecimalText)
     max_drawdown_r: Mapped[Decimal] = mapped_column(DecimalText)
+    worst_half_r: Mapped[Decimal] = mapped_column(DecimalText)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
@@ -37,10 +39,13 @@ def load_stats(engine: Engine, setup: str) -> SetupStats | None:
         if row is None:
             return None
         return SetupStats(row.trades, row.win_rate, row.avg_win_r, row.avg_loss_r,
-                          row.expectancy_r, row.max_drawdown_r)
+                          row.expectancy_r, row.max_drawdown_r, row.worst_half_r)
 
 
 def is_live_allowed(engine: Engine, setup: str) -> bool:
-    """Off until proven: no stats row, too few trades or no edge all mean no live signals."""
+    """Off until proven: enough trades, a real margin, and an edge in both halves of the test."""
     stats = load_stats(engine, setup)
-    return stats is not None and stats.trades >= MIN_TRADES and stats.expectancy_r > 0
+    return (
+        stats is not None and stats.trades >= MIN_TRADES
+        and stats.expectancy_r >= MIN_EXPECTANCY and stats.worst_half_r > 0
+    )

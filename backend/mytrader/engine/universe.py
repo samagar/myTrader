@@ -6,6 +6,7 @@ signal card says to confirm in Robinhood.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import Boolean, Engine, String, delete, select
@@ -20,6 +21,8 @@ from mytrader.providers.alpaca_assets import Asset
 MIN_PRICE = Decimal("5")  # spec: price > $5
 MIN_AVG_DOLLAR_VOLUME = Decimal("20000000")  # spec: average dollar volume >= $20M
 HISTORY_SESSIONS = 20
+MAX_BAR_AGE = timedelta(days=7)
+UNIVERSE_DAYS = 45
 
 
 @dataclass(frozen=True)
@@ -31,7 +34,10 @@ class UniverseMember:
 
 
 def build_universe(
-    assets: list[Asset], daily_bars: dict[str, list[Bar]], settings: Settings
+    assets: list[Asset],
+    daily_bars: dict[str, list[Bar]],
+    settings: Settings,
+    as_of: datetime | None = None,
 ) -> list[UniverseMember]:
     """Members need 20 completed daily bars, latest close > $5, and mean close x volume over the
     last 20 sessions >= $20M. Callers pass completed sessions only. `settings` is reserved for
@@ -41,6 +47,8 @@ def build_universe(
         bars = sorted(daily_bars.get(a.symbol, []), key=lambda b: b.ts)
         if len(bars) < HISTORY_SESSIONS:
             continue
+        if as_of is not None and as_of - bars[-1].ts > MAX_BAR_AGE:
+            continue  # stopped trading: delisted or halted
         last = bars[-HISTORY_SESSIONS:]
         if bars[-1].close <= MIN_PRICE:
             continue
@@ -48,6 +56,16 @@ def build_universe(
         if avg < MIN_AVG_DOLLAR_VOLUME:
             continue
         members.append(UniverseMember(a.symbol, avg, a.shortable, a.easy_to_borrow))
+    return members
+
+
+async def refresh_universe(universe: "Universe", assets, cache, settings: Settings, now: datetime) -> list[UniverseMember]:
+    """Rebuild from Alpaca's list and completed sessions, a batch of symbols at a time."""
+    listed = await assets.list_tradable()
+    end = now - timedelta(days=1)
+    bars = await cache.get([a.symbol for a in listed], "1Day", now - timedelta(days=UNIVERSE_DAYS), end)
+    members = build_universe(listed, bars, settings, as_of=now)
+    universe.save(members)
     return members
 
 

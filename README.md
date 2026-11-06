@@ -58,8 +58,10 @@ That is a promise about this code, not about the token. The Robinhood token is *
 
 The Trade tab shows rule-based signals with a risk plan. Rules make every signal; an AI never does.
 
-A setup stays off until it passes testing on past data: at least 100 trades and a positive average
-result. Run the tests, which only read market data, from `backend/`:
+A setup stays off until it passes testing on past data: at least 100 trades, an average result of
+0.05R or better, and a positive result in both halves of the test. Tests use the same entry rules
+and slippage as the live record. They run on names that are liquid today, so they lean a little
+optimistic, most of all for swing longs. Run the tests, which only read market data, from `backend/`:
 
 ```bash
 .venv/bin/python -m mytrader.backtest --setup all

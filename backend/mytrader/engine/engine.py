@@ -4,6 +4,7 @@ One symbol's failure never stops a scan. No new signals while data is stale, Alp
 equity is unknown, and a setup runs live only after passing its backtest gate."""
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -16,11 +17,12 @@ from mytrader.db import Base
 from mytrader.engine.guardrails import Guard, evaluate
 from mytrader.engine.risk import plan_trade
 from mytrader.engine.score import score
-from mytrader.engine.setup_stats import SetupStatsRow, is_live_allowed
+from mytrader.engine.setup_stats import SetupStatsRow, is_live_allowed, load_stats
 from mytrader.engine.setups import RVOL_MAX_SESSIONS, SETUPS, base_candidate, build_context, session_volume_curve
 from mytrader.engine.signals import Signal, SignalStore
 from mytrader.models import Bar, Quote
 from mytrader.portfolio.calendar import NY, is_market_open, xnys
+from mytrader.providers.alpaca import BadRequest
 from mytrader.providers.base import ProviderError
 
 log = logging.getLogger(__name__)
@@ -28,6 +30,10 @@ log = logging.getLogger(__name__)
 INTRADAY = [s for s in SETUPS if not s.startswith("base")]
 SWING = [s for s in SETUPS if s.startswith("base")]
 LOSING_WINDOW = 30
+MIN_RECENT = 10  # live results before comparing a setup with its backtest
+CHUNK = 100
+HISTORY_PER_SCAN = 15  # a cold start spreads its load instead of timing out
+SYMBOL = re.compile(r"[A-Z0-9.\-]+")  # anything else, like ZYNE^, would fail a whole batch
 HISTORY_DAYS = 35
 DAILY_DAYS = 130
 Fetch = Callable[[list[str], str, datetime, datetime], Awaitable[dict[str, list[Bar]]]]
@@ -62,6 +68,9 @@ class SignalEngine:
         self._reviews: set[asyncio.Task] = set()
         self.stats: dict[str, dict] = {}  # latest change and rvol per in-play symbol
         self._bars: dict[str, list[Bar]] = {}
+        self._daily_memo: dict[str, list[Bar]] = {}
+        self._daily_day: date | None = None
+        self._caught_up = False
         Base.metadata.create_all(db, tables=[SetupStatsRow.__table__])
         self._curves: dict[str, dict[date, dict[int, int]]] = {}
         self._curves_day: date | None = None
@@ -93,24 +102,43 @@ class SignalEngine:
 
     # --- data -----------------------------------------------------------------------------
     async def _fetch(self, fetch: Fetch, symbols: list[str], timeframe: str, start, end) -> dict[str, list[Bar]]:
-        """Bars for as many symbols as possible: a refused batch is retried one at a time."""
+        """Bars for as many symbols as possible. One refused symbol fails a whole batch, so a
+        refused batch is halved; any other failure is an outage, and retrying would only add load."""
+        if not symbols:
+            return {}
         try:
             return await fetch(symbols, timeframe, start, end)
-        except ProviderError:
+        except BadRequest:
             if len(symbols) == 1:
                 log.warning("No bars for %s", symbols[0])
                 return {}
-        out: dict[str, list[Bar]] = {}
-        for symbol in symbols:
-            out.update(await self._fetch(fetch, [symbol], timeframe, start, end))
-        return out
+        except ProviderError as exc:
+            log.warning("Bars unavailable: %s", type(exc).__name__)
+            return {}
+        half = len(symbols) // 2
+        return {**await self._fetch(fetch, symbols[:half], timeframe, start, end),
+                **await self._fetch(fetch, symbols[half:], timeframe, start, end)}
+
+    async def _daily_bars(self, symbols: list[str], now: datetime) -> dict[str, list[Bar]]:
+        """Completed daily bars, read once a day per symbol."""
+        today = now.astimezone(NY).date()
+        if self._daily_day != today:
+            self._daily_memo, self._daily_day = {}, today
+        missing = [s for s in symbols if s not in self._daily_memo]
+        for i in range(0, len(missing), CHUNK):
+            chunk = missing[i: i + CHUNK]
+            bars = await self._fetch(self._daily, chunk, "1Day", now - timedelta(days=DAILY_DAYS), now)
+            for symbol in chunk:
+                if bars.get(symbol):
+                    self._daily_memo[symbol] = bars[symbol][-DAILY_WINDOW - 1:]
+        return {s: self._daily_memo.get(s, []) for s in symbols}
 
     async def _volume_history(self, symbols: list[str], now: datetime) -> None:
         """Past sessions' volume curves on the live feed, loaded once a day per symbol."""
         today = now.astimezone(NY).date()
         if self._curves_day != today:
             self._curves, self._curves_day = {}, today
-        missing = [s for s in symbols if s not in self._curves]
+        missing = [s for s in symbols if s not in self._curves][:HISTORY_PER_SCAN]
         if not missing:
             return
         session = xnys().date_to_session(today.isoformat(), direction="previous")
@@ -121,7 +149,13 @@ class SignalEngine:
             for bar in bars.get(symbol, []):
                 days.setdefault(bar.ts.astimezone(NY).date(), []).append(bar)
             recent = sorted(d for d in days if d < today)[-RVOL_MAX_SESSIONS:]
-            self._curves[symbol] = {d: session_volume_curve(days[d]) for d in recent}
+            if recent:  # nothing arrived means try again next scan, not "no history" all day
+                self._curves[symbol] = {d: session_volume_curve(days[d]) for d in recent}
+
+    async def preload(self, symbols: list[str], now: datetime) -> None:
+        """Warm the volume history before the open, a batch at a time."""
+        for _ in range(0, len(symbols), HISTORY_PER_SCAN):
+            await self._volume_history(symbols, now)
 
     async def _spy_change(self) -> Decimal | None:
         try:
@@ -141,7 +175,7 @@ class SignalEngine:
             plan = plan_trade(trigger, ctx, equity, facts, self._settings)
             if plan is None:
                 continue
-            scored = score(trigger, plan, ctx, self._regime.last, facts, spy)
+            scored = score(trigger, plan, ctx, self._regime.last, facts, spy, self._beating_backtest(name))
             if scored is None or scored.score < floor:
                 continue
             signal = self._store.add(symbol, trigger, plan, scored, self._settings.signals.paper_mode)
@@ -151,12 +185,38 @@ class SignalEngine:
                 self._review(signal, ctx)
         return made
 
+    def _beating_backtest(self, setup: str) -> bool:
+        tested, recent = load_stats(self._db, setup), self._store.record(setup=setup)
+        return tested is not None and recent.trades >= MIN_RECENT and recent.win_rate > tested.win_rate
+
+    async def _catch_up(self, now: datetime) -> None:
+        """Once per run: walk signals left open from earlier days through what the app missed."""
+        if self._caught_up:
+            return
+        self._caught_up = True
+        today = now.astimezone(NY).date()
+        old = [s for s in self._store.open() if s.day < today]
+        bars = await self._fetch(self._daily, sorted({s.symbol for s in old}), "1Day",
+                                 min((s.created_at for s in old), default=now), now)
+        for symbol_bars in bars.values():
+            for bar in symbol_bars:
+                self._store.resolve_daily(bar)
+
+    async def finish_day(self, now: datetime) -> None:
+        """After the close: apply the day's last bars, then end what the day ended."""
+        symbols = sorted({s.symbol for s in self._store.open()})
+        session_open = xnys().session_open(now.astimezone(NY).date().isoformat()).to_pydatetime()
+        self.resolve_bars(await self._fetch(self._intraday, symbols, "1Min", session_open, now))
+        self._store.expire(now)
+        self._open_symbols = {s.symbol for s in self._store.open()}
+
     async def scan(self, now: datetime) -> list[Signal]:
         """One pass over in-play names: end what's over, then look for new signals."""
         self._store.expire(now)
         if not is_market_open(now):
             return []
-        symbols = list(dict.fromkeys([*self._scanner.in_play, *self._open_symbols]))
+        await self._catch_up(now)
+        symbols = [s for s in dict.fromkeys([*self._scanner.in_play, *self._open_symbols]) if SYMBOL.fullmatch(s)]
         if not symbols:
             return []
         day = now.astimezone(NY).date()
@@ -169,7 +229,7 @@ class SignalEngine:
         if equity is None or not setups or (guard is not None and guard.state == "paused"):
             return []
         floor = self._settings.signals.a_plus_score if guard is not None and guard.state == "a_plus_only" else 0
-        daily = await self._fetch(self._daily, symbols, "1Day", now - timedelta(days=DAILY_DAYS), now)
+        daily = await self._daily_bars(symbols, now)
         await self._volume_history(symbols, now)
         spy = await self._spy_change()
         made: list[Signal] = []
@@ -178,7 +238,8 @@ class SignalEngine:
                 ctx = build_context(symbol, now, bars.get(symbol, []), daily.get(symbol, [])[-DAILY_WINDOW:],
                                     self._curves.get(symbol, {}))
                 self._note(ctx)
-                made += await self._evaluate(symbol, ctx, setups, equity, spy, floor)
+                if self._scanner.eligible(symbol):
+                    made += await self._evaluate(symbol, ctx, setups, equity, spy, floor)
             except Exception as exc:  # noqa: BLE001 - one symbol must not end the scan
                 log.warning("Scan failed for %s: %s", symbol, type(exc).__name__)
         await self._alert(made, guard)
@@ -197,17 +258,21 @@ class SignalEngine:
         equity, setups = self._equity_after_close(), self._usable(SWING)
         if equity is None or not setups:
             return []
-        daily = await self._fetch(self._daily, symbols, "1Day", now - timedelta(days=DAILY_DAYS), now)
+        spy = await self._spy_change()
         made: list[Signal] = []
-        for symbol in symbols:
-            window = daily.get(symbol, [])[-DAILY_WINDOW:]
-            if not (base_candidate(window, "long") or base_candidate(window, "short")):
-                continue
-            try:
-                ctx = build_context(symbol, now, [], window, {})
-                made += await self._evaluate(symbol, ctx, setups, equity, None)
-            except Exception as exc:  # noqa: BLE001 - one symbol must not end the scan
-                log.warning("Swing scan failed for %s: %s", symbol, type(exc).__name__)
+        for i in range(0, len(symbols), CHUNK):  # a chunk at a time: only one in memory
+            chunk = symbols[i: i + CHUNK]
+            daily = await self._fetch(self._daily, chunk, "1Day", now - timedelta(days=DAILY_DAYS), now)
+            for symbol in chunk:
+                window = daily.get(symbol, [])[-DAILY_WINDOW:]
+                if not (base_candidate(window, "long") or base_candidate(window, "short")):
+                    continue
+                try:
+                    ctx = build_context(symbol, now, [], window, {})
+                    made += await self._evaluate(symbol, ctx, setups, equity, spy)
+                except Exception as exc:  # noqa: BLE001 - one symbol must not end the scan
+                    log.warning("Swing scan failed for %s: %s", symbol, type(exc).__name__)
+        await self._alert(made, None)
         return made
 
     def _equity_after_close(self) -> Decimal | None:

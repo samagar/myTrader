@@ -56,6 +56,8 @@ class Jobs(Protocol):
 
     async def nightly(self) -> None: ...
 
+    async def ensure_universe(self) -> None: ...
+
     async def publish(self, *kinds: str) -> None: ...
 
 
@@ -122,6 +124,7 @@ class Scheduler:
         await self._run("regime", self._jobs.refresh_regime)
         if is_market_open(self._clock()):
             await self._run("stream", self._jobs.follow_holdings)
+        self._spawn("universe", self._jobs.ensure_universe, NIGHTLY_TIMEOUT)
         self.primed.set()
 
     async def sync_now(self) -> None:

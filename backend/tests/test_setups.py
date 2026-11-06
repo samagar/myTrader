@@ -14,6 +14,9 @@ def at(minute):
     return OPEN_UTC + timedelta(minutes=minute)
 
 
+PAST_FIRST_HIT = at(18) + timedelta(seconds=1)  # a hit on bar 15 ended at 16: fresh until 18
+
+
 def mb(minute, close, vol=100, high=None, low=None, open_=None):
     c = D(close)
     return Bar("XYZ", at(minute), D(open_) if open_ else c, D(high) if high else c,
@@ -95,25 +98,25 @@ def test_orb_short_needs_price_below_vwap():
 def test_orb_fires_only_on_the_first_bar_that_satisfies_it():
     bars = opening_bars() + [mb(15, "101.5"), mb(16, "102")]
     assert SETUPS["orb_long"](ctx(bars[:16])) is not None
-    assert SETUPS["orb_long"](ctx(bars)) is None
+    assert SETUPS["orb_long"](ctx(bars, now=PAST_FIRST_HIT)) is None  # bar 16 is fresh but isn't first
 
 
 def test_orb_does_not_refire_after_returning_inside_the_range():
     bars = opening_bars() + [mb(15, "101.5"), mb(16, "100.5"), mb(17, "102")]
     assert SETUPS["orb_long"](ctx(bars[:16])) is not None
-    assert SETUPS["orb_long"](ctx(bars)) is None
+    assert SETUPS["orb_long"](ctx(bars, now=PAST_FIRST_HIT)) is None
 
 
 def test_orb_does_not_refire_after_an_rvol_dip():
     bars = opening_bars() + [mb(15, "101.5"), mb(16, "102"), mb(17, "103")]
     rv = ["2"] * 15 + ["2", "1.0", "2"]
-    assert SETUPS["orb_long"](ctx(bars, rvols=rv)) is None
+    assert SETUPS["orb_long"](ctx(bars, rvols=rv, now=PAST_FIRST_HIT)) is None
 
 
 def test_orb_does_not_refire_after_a_history_hole():
     bars = opening_bars() + [mb(15, "101.5"), mb(16, "102"), mb(17, "103")]
     rv = ["2"] * 15 + ["2", None, "2"]
-    assert SETUPS["orb_long"](ctx(bars, rvols=rv)) is None
+    assert SETUPS["orb_long"](ctx(bars, rvols=rv, now=PAST_FIRST_HIT)) is None
 
 
 def test_orb_fires_late_when_earlier_bars_lacked_volume():
@@ -205,7 +208,8 @@ def test_vwap_reclaim_ignores_below_bars_older_than_ten_before_the_confirmation(
 
 def test_vwap_reclaim_fires_only_on_the_first_bar_that_satisfies_it():
     bars = vwap_series() + [mb(8, 99)]
-    assert SETUPS["vwap_reclaim_long"](ctx(bars, rvol="2")) is None
+    late = at(10) + timedelta(seconds=1)  # the first hit is stale; bar 8 is fresh but isn't first
+    assert SETUPS["vwap_reclaim_long"](ctx(bars, rvol="2", now=late)) is None
 
 
 def test_vwap_does_not_fire_a_second_reclaim():
@@ -397,12 +401,22 @@ def test_build_context_feeds_the_setups_end_to_end():
     first = build_context("XYZ", at(16), bars, [], hist)
     assert first.rvol == D(2)  # 1600 / 800
     assert SETUPS["orb_long"](first) is not None
-    second = build_context("XYZ", at(17), bars, [], hist)
+    second = build_context("XYZ", PAST_FIRST_HIT, bars, [], hist)
     assert second.rvols[-2] == D(2)
-    assert SETUPS["orb_long"](second) is None  # already fired on the previous bar
+    assert SETUPS["orb_long"](second) is None  # the first hit is stale, and bar 16 isn't first
 
 
 def test_a_late_published_bar_does_not_lose_the_trigger():
     bars = opening_bars() + [mb(15, "101.5", high="101.6", low="101.4")]
     now = bars[-1].ts + timedelta(minutes=2, seconds=30)  # next bar not published yet
     assert SETUPS["orb_long"](ctx(bars, now=now)) is not None
+
+
+def test_a_trigger_survives_a_late_bar_and_a_missed_scan():
+    bars = opening_bars() + [mb(15, "101.5"), mb(16, "101.6")]
+    assert SETUPS["orb_long"](ctx(bars, now=at(17) + timedelta(seconds=5))).level == D("101")
+
+
+def test_a_first_hit_older_than_the_fresh_window_is_gone():
+    bars = opening_bars() + [mb(15, "101.5")] + [mb(m, "101.6") for m in range(16, 20)]
+    assert SETUPS["orb_long"](ctx(bars, now=at(20))) is None

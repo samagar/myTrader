@@ -7,6 +7,8 @@ stays exact. A symbol with no bars gets no file: absence is the record, and it i
 """
 from __future__ import annotations
 
+import asyncio
+
 import logging
 import os
 import re
@@ -166,7 +168,7 @@ class BarCache:
         stored: dict[str, _Stored | None] = {}
         plan: dict[str, list[tuple[datetime, datetime]]] = {}
         for sym in dict.fromkeys(symbols):
-            have = self._read(sym, timeframe)
+            have = await asyncio.to_thread(self._read, sym, timeframe)
             stored[sym] = have
             if have is None:
                 plan[sym] = [(start, end)]

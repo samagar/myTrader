@@ -474,3 +474,9 @@ async def test_movers_combine_gainers_and_losers():
     screener = SimpleNamespace(get_market_movers=lambda req: SimpleNamespace(gainers=[m("UP")], losers=[m("DN")]))
     provider = AlpacaProvider("k", "s", "sip", client=FakeData(), clock=lambda: NOW, screener=screener)
     assert await provider.get_movers() == ["UP", "DN"]
+
+
+async def test_bars_are_split_adjusted():
+    data = FakeData(bars_by_feed={"sip": [_bar("SPY", NOW - timedelta(hours=2))]})
+    await make(data).get_bars(["SPY"], "1Day", NOW - timedelta(days=3), NOW - timedelta(hours=1))
+    assert data.bar_requests[0].adjustment.value == "split"

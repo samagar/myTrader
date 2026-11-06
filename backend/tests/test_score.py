@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
 from mytrader.engine.indicators import DayLevels
@@ -100,11 +100,24 @@ def test_checklist_lists_each_reason():
     assert any(not c.ok and "market" in c.text.lower() for c in s.checklist)
 
 
-def test_short_in_uptrend_below_80_is_dropped():
+def test_short_in_uptrend_below_65_is_dropped():
     assert score(trig("short"), plan(), ctx(), regime("Trend up"), NO_FACTS) is None
 
 
-def test_short_in_uptrend_needs_a_full_80():
+def test_a_strong_short_in_an_uptrend_can_pass():
     s = score(trig("short"), plan("3"), ctx(rvol="5", close="97"), regime("Trend up"), NO_FACTS,
               spy_change_pct=D("1"), beating_backtest=True)
-    assert s is None  # 50 - 15 + 10 + 10 + 10 + 5 = 70, still under 80
+    assert s is not None and s.score >= 65
+
+
+def swing_ctx(volume, close="103", prior="100"):
+    now = MID_MORNING
+    bars = [Bar("X", now - timedelta(days=i + 1), D(prior), D(prior), D(prior), D(prior), 1000) for i in range(25, 0, -1)]
+    bars.append(Bar("X", now, D(prior), D(close), D(prior), D(close), volume))
+    return MarketContext("X", now, [], bars, DayLevels(D(prior), D(prior), D(prior)), None, None, D(1))
+
+
+def test_swing_can_reach_the_alert_score():
+    s = score(trig(style="swing"), plan("3"), swing_ctx(3000), regime("Trend up"), NO_FACTS,
+              spy_change_pct=D("1"), beating_backtest=True)
+    assert s.score >= 80

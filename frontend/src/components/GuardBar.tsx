@@ -6,6 +6,7 @@ const TITLES: Record<Guard["state"], string> = {
   a_plus_only: "A+ signals only",
   paused: "No new signals today",
   unknown: "Loss limit unknown",
+  stale: "No new signals: data is out of date",
 };
 
 export function GuardBar({ guard }: { guard: Guard | null }) {

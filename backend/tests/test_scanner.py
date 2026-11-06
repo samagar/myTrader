@@ -74,7 +74,7 @@ async def test_in_play_caps_at_100_plus_holdings():
 
 
 async def test_movers_join_in_play_and_lead_the_live_set_after_gappers():
-    s = scanner([member("A")], [quote("A", "110", "100")])
+    s = scanner([member("A"), member("MOV")], [quote("A", "110", "100")])
     await s.premarket()
     await s.movers()
     assert s.live_set()[:2] == ["A", "MOV"]
@@ -97,3 +97,14 @@ async def test_nightly_watch_stays_in_play():
     s = scanner([member("A")])
     s.watch(["SWING"])
     assert "SWING" in s.in_play
+
+
+async def test_movers_outside_the_universe_are_ignored():
+    s = scanner([member("A")])
+    await s.movers()
+    assert "MOV" not in s.in_play
+
+
+def test_eligible_means_in_the_universe():
+    s = scanner([member("A")], held=["HELD"])
+    assert s.eligible("A") and not s.eligible("HELD")

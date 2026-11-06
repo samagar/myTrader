@@ -13,14 +13,13 @@ from mytrader.db import Base, make_engine
 from mytrader.engine.bar_cache import BarCache
 from mytrader.engine.setup_stats import MIN_TRADES, is_live_allowed, save_stats
 from mytrader.engine.setups import SETUPS
-from mytrader.engine.universe import Universe, UniverseMember, build_universe
+from mytrader.engine.universe import Universe, UniverseMember, refresh_universe
 from mytrader.providers.alpaca import AlpacaProvider
 from mytrader.providers.alpaca_assets import AlpacaAssets
 
 INTRADAY_SYMBOLS = 100
 INTRADAY_DAYS = 365
 SWING_START = datetime(2016, 1, 1, tzinfo=timezone.utc)
-UNIVERSE_DAYS = 45
 
 
 def pick_symbols(members: list[UniverseMember], setup: str) -> list[str]:
@@ -40,13 +39,9 @@ async def _members(settings, engine, cache: BarCache, now: datetime) -> list[Uni
     members = universe.load()
     if members:
         return members
-    assets = await AlpacaAssets(settings.alpaca_api_key, settings.alpaca_api_secret).list_tradable()
-    print(f"Building the universe from {len(assets)} assets...", flush=True)
-    bars = await cache.get([a.symbol for a in assets], "1Day", now - timedelta(days=UNIVERSE_DAYS),
-                           now - timedelta(days=1))
-    members = build_universe(assets, bars, settings)
-    universe.save(members)
-    return members
+    print("Building the universe...", flush=True)
+    assets = AlpacaAssets(settings.alpaca_api_key, settings.alpaca_api_secret)
+    return await refresh_universe(universe, assets, cache, settings, now)
 
 
 async def main(setups: list[str]) -> None:

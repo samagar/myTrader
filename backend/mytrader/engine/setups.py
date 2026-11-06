@@ -1,7 +1,7 @@
 """Launch trading setups: pure functions of a MarketContext, plus the one context builder.
 
-A setup never keeps state. A trigger fires only on the first bar today that satisfies its rule,
-so live scanning and the backtester agree on one trigger per symbol, setup and session."""
+A setup never keeps state. A trigger is only ever the first bar today that satisfies its rule, and
+only while that bar is fresh, so live and backtest agree on one per symbol, setup and session."""
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -121,15 +121,20 @@ def cumulative_rvols(bars: list[Bar], today: date, history: VolumeHistory) -> li
 
 
 def _view(ctx: MarketContext):
-    """(bars, vwaps, rvols) of the visible bars, or None when the lists don't line up or the last
-    visible bar ended more than 2 minutes before `now`."""
+    """(bars, vwaps, rvols) of the visible bars, or None when the lists don't line up."""
     n = len(ctx.bars_1m)
     if len(ctx.vwaps) != n or len(ctx.rvols) != n:
         return None
     idx = _visible_indices(ctx.bars_1m, ctx.now)
-    if not idx or ctx.now - (ctx.bars_1m[idx[-1]].ts + MINUTE) > FRESH:
+    if not idx:
         return None
     return ([ctx.bars_1m[i] for i in idx], [ctx.vwaps[i] for i in idx], [ctx.rvols[i] for i in idx])
+
+
+def _fresh(ctx: MarketContext, bars: list[Bar], hit: int | None) -> bool:
+    """Did today's first satisfying bar end within the fresh window? Only the first bar counts,
+    and a slightly late or skipped scan still finds it; the store refuses a repeat."""
+    return hit is not None and ctx.now - (bars[hit].ts + MINUTE) <= FRESH
 
 
 def _completed_daily(daily: list[Bar], now: datetime) -> list[Bar]:
@@ -223,9 +228,10 @@ def _orb(ctx: MarketContext, side: str) -> Trigger | None:
     if rng is None:
         return None
     start = bars[0].ts.astimezone(NY).replace(hour=OPEN.hour, minute=OPEN.minute, second=0, microsecond=0)
-    ok = [_orb_ok(b, v, r, rng, side, start) for b, v, r in zip(bars, vwaps, rvols)]
-    if not ok[-1] or any(ok[:-1]):
-        return None  # not satisfied now, or an earlier bar today already was
+    hit = next((i for i, (b, v, r) in enumerate(zip(bars, vwaps, rvols))
+                if _orb_ok(b, v, r, rng, side, start)), None)
+    if not _fresh(ctx, bars, hit):
+        return None
     high, low = rng
     long = side == "long"
     return Trigger(
@@ -233,7 +239,7 @@ def _orb(ctx: MarketContext, side: str) -> Trigger | None:
         level=high if long else low, stop_ref=(high + low) / 2,
         reasons=[
             f"Closed {'above' if long else 'below'} the 15-minute opening range",
-            f"Relative volume {rvols[-1]:.1f}x, at least {ORB_MIN_RVOL}x",
+            f"Relative volume {rvols[hit]:.1f}x, at least {ORB_MIN_RVOL}x",
             f"Price {'above' if long else 'below'} VWAP",
         ],
     )
@@ -275,20 +281,18 @@ def _vwap_cross(ctx: MarketContext, side: str) -> Trigger | None:
     if view is None:
         return None
     bars, vwaps, rvols = view
-    last = len(bars) - 1
-    if not _vwap_ok(bars, vwaps, rvols, last, side):
+    hit = next((i for i in range(len(bars)) if _vwap_ok(bars, vwaps, rvols, i, side)), None)
+    if not _fresh(ctx, bars, hit):
         return None
-    if any(_vwap_ok(bars, vwaps, rvols, i, side) for i in range(last)):
-        return None  # already confirmed earlier today
     long = side == "long"
     return Trigger(
         setup="vwap_reclaim_long" if long else "vwap_loss_short",
-        style="intraday", side=side, level=vwaps[-1], stop_ref=vwaps[-1],
+        style="intraday", side=side, level=vwaps[hit], stop_ref=vwaps[hit],
         reasons=[
             f"Spent at least {VWAP_MIN_OTHER_SIDE} of the prior {VWAP_LOOKBACK} bars "
             f"{'below' if long else 'above'} VWAP",
             f"Two straight closes {'above' if long else 'below'} VWAP",
-            f"Relative volume {rvols[-1]:.1f}x, at least {VWAP_MIN_RVOL}x",
+            f"Relative volume {rvols[hit]:.1f}x, at least {VWAP_MIN_RVOL}x",
         ],
     )
 

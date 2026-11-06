@@ -212,3 +212,8 @@ async def test_facts_are_cached_for_the_day():
     await y.get("X")
     await y.get("X")
     assert calls == ["X"]
+
+
+def test_an_unchecked_spread_is_stated():
+    assert "Spread not checked" in long_plan().warnings
+    assert "Spread not checked" not in long_plan(spread_pct=D("0.1")).warnings

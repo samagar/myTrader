@@ -56,10 +56,15 @@ class Scanner:
 
     async def movers(self) -> list[str]:
         try:
-            self._movers = list(await self._get_movers())
+            members = {m.symbol for m in self._members()}
+            self._movers = [s for s in await self._get_movers() if s in members]
         except ProviderError as exc:
             log.warning("Movers unavailable: %s", type(exc).__name__)
         return self._movers
+
+    def eligible(self, symbol: str) -> bool:
+        """Only universe names can signal: they passed the price and liquidity filter."""
+        return any(m.symbol == symbol for m in self._members())
 
     def watch(self, symbols: list[str]) -> None:
         """Tomorrow's names from the nightly scan."""

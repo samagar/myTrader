@@ -24,6 +24,7 @@ from mytrader.engine.setups import (
     first_trigger_bar,
     session_volume_curve,
 )
+from mytrader.engine.universe import HISTORY_SESSIONS, MIN_AVG_DOLLAR_VOLUME, MIN_PRICE
 from mytrader.models import Bar
 from mytrader.portfolio.calendar import session_close
 from mytrader.providers.yahoo_facts import UNKNOWN
@@ -87,6 +88,15 @@ def simulate(
     return TradeResult(trade.touched_at, trade.resolved_at, trade.r_multiple, trade.state)
 
 
+def _liquid(past: list[Bar]) -> bool:
+    """The universe filter as of that day, from bars that existed then, so a name that only
+    became liquid later doesn't lend the test its past."""
+    recent = past[-HISTORY_SESSIONS:]
+    if len(recent) < HISTORY_SESSIONS or recent[-1].close <= MIN_PRICE:
+        return False
+    return sum((b.close * b.volume for b in recent), Decimal(0)) / HISTORY_SESSIONS >= MIN_AVG_DOLLAR_VOLUME
+
+
 def _sessions(bars: list[Bar]) -> dict:
     days: dict = {}
     for bar in sorted(bars, key=lambda b: b.ts):
@@ -113,13 +123,15 @@ def replay_intraday(
             continue
         history = {d: curves[d] for d in order[max(0, n - RVOL_MAX_SESSIONS):n]}
         curves[day] = session_volume_curve(days[day])
+        past = [b for b in daily if b.ts.astimezone(NY).date() < day][-DAILY_WINDOW:]
+        if not _liquid(past):
+            continue
         scan = build_context(symbol, close, days[day], [], history)
         index = first_trigger_bar(setup, scan)
         if index is None:
             continue
         bar = scan.bars_1m[index]
         now = bar.ts + timedelta(minutes=1)
-        past = [b for b in daily if b.ts.astimezone(NY).date() < day][-DAILY_WINDOW:]
         ctx = build_context(symbol, now, scan.bars_1m[: index + 1], past, history)
         trigger = SETUPS[setup](ctx)
         if trigger is None:
@@ -141,7 +153,7 @@ def replay_swing(setup: str, symbol: str, daily: list[Bar], settings: Settings) 
     results: list[TradeResult] = []
     for i in range(len(bars)):
         window = bars[max(0, i + 1 - DAILY_WINDOW): i + 1]
-        if not base_candidate(window, side):
+        if not base_candidate(window, side) or not _liquid(window[:-1]):
             continue
         close = session_close(bars[i].ts.astimezone(NY).date())
         if close is None:

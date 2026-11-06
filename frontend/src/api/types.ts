@@ -159,7 +159,7 @@ export interface Signal {
 }
 
 export interface Guard {
-  state: "open" | "a_plus_only" | "paused" | "unknown";
+  state: "open" | "a_plus_only" | "paused" | "unknown" | "stale";
   reasons: string[];
   trades_today: number;
   max_trades: number;

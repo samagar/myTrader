@@ -82,7 +82,7 @@ class FatalProviderError(ProviderError):
 MOVERS_TOP = 25
 
 
-class _BadRequest(ProviderError):
+class BadRequest(ProviderError):
     """Alpaca refused the request itself: for a snapshot, a symbol format it doesn't accept."""
 
 
@@ -100,7 +100,7 @@ def _wrap(exc: Exception) -> ProviderError:
             "ALPACA_API_SECRET in .env."
         )
     if status == 400:
-        return _BadRequest("Alpaca request failed (HTTP 400).")
+        return BadRequest("Alpaca request failed (HTTP 400).")
     if status is not None:
         return ProviderError(f"Alpaca request failed (HTTP {status}).")
     return ProviderError(f"Alpaca request failed ({type(exc).__name__}).")
@@ -181,7 +181,7 @@ class AlpacaProvider:
         req = StockSnapshotRequest(symbol_or_symbols=symbols, feed=DataFeed.IEX)
         try:
             return await self._call(self._data().get_stock_snapshot, req)
-        except _BadRequest:
+        except BadRequest:
             if len(symbols) == 1:
                 self._rejected.add(symbols[0])
                 log.warning("Alpaca refused symbol %s; it will show no price", symbols[0])
@@ -204,12 +204,12 @@ class AlpacaProvider:
 
     # --- bars -------------------------------------------------------------------------
     def _fetch(self, symbols: list[str], timeframe: str, start: datetime, end: datetime, feed: str):
-        from alpaca.data.enums import DataFeed
+        from alpaca.data.enums import Adjustment, DataFeed
         from alpaca.data.requests import StockBarsRequest
 
         req = StockBarsRequest(
             symbol_or_symbols=list(symbols), timeframe=_timeframe(timeframe),
-            start=start, end=end, feed=DataFeed(feed),
+            start=start, end=end, feed=DataFeed(feed), adjustment=Adjustment.SPLIT,
         )
         return self._data().get_stock_bars(req).data
 

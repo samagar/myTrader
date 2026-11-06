@@ -17,6 +17,7 @@ class SetupStats:
     avg_loss_r: Decimal
     expectancy_r: Decimal
     max_drawdown_r: Decimal
+    worst_half_r: Decimal = Decimal(0)  # the weaker of the period's two halves
 
 
 def _mean(values: list[Decimal]) -> Decimal:
@@ -31,6 +32,7 @@ def summarize(results: Iterable[HasR]) -> SetupStats:
         total += r
         peak = max(peak, total)
         drawdown = max(drawdown, peak - total)
+    half = len(rs) // 2
     return SetupStats(
         trades=len(rs),
         win_rate=Decimal(len(wins)) / len(rs) if rs else Decimal(0),
@@ -38,4 +40,5 @@ def summarize(results: Iterable[HasR]) -> SetupStats:
         avg_loss_r=_mean(losses),
         expectancy_r=_mean(rs),
         max_drawdown_r=drawdown,
+        worst_half_r=min(_mean(rs[:half]), _mean(rs[half:])) if half else Decimal(0),
     )

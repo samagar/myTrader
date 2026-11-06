@@ -13,8 +13,8 @@ S = Settings()
 NOW = datetime(2026, 11, 5, 15, 0, tzinfo=timezone.utc)  # 10:00 ET
 
 
-def goals(known=True, goal=False, loss=False, used="0", limit="500"):
-    return SimpleNamespace(today_known=known, goal_hit=goal, loss_limit_hit=loss,
+def goals(known=True, goal=False, loss=False, used="0", limit="500", estimate=False):
+    return SimpleNamespace(today_known=known, goal_hit=goal, loss_limit_hit=loss, alerts_allowed=known and not estimate,
                            loss_limit_used_usd=None if used is None else D(used),
                            loss_limit_usd=None if limit is None else D(limit))
 
@@ -119,3 +119,17 @@ async def test_each_signal_has_its_own_alert_key():
     await m.signal(SimpleNamespace(id=7, score=86, symbol="A"))
     await m.signal(SimpleNamespace(id=8, score=86, symbol="B"))
     assert len(channel.sent) == 2
+
+
+def test_an_estimate_says_so():
+    g = evaluate(goals(estimate=True), Store(), NOW, S)
+    assert g.state == "open" and any("estimate" in r for r in g.reasons)
+
+
+def test_stale_data_stops_signals_and_says_why():
+    g = evaluate(goals(), Store(), NOW, S, data_ok=False)
+    assert g.state == "stale" and any("out of date" in r for r in g.reasons)
+
+
+def test_no_time_warning_when_the_market_is_shut():
+    assert evaluate(goals(), Store(), datetime(2026, 11, 7, 13, 0, tzinfo=timezone.utc), S).time_warning is None

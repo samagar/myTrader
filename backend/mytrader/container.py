@@ -3,7 +3,7 @@ live updates. The demo and real apps differ only in what is passed to the constr
 import asyncio
 import logging
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -46,7 +46,8 @@ from mytrader.engine.engine import SignalEngine
 from mytrader.engine.scanner import Scanner
 from mytrader.engine.demo_signals import DEMO_IN_PLAY, demo_bars, seed_demo_signals
 from mytrader.engine.signals import Signal, SignalStore
-from mytrader.engine.universe import Universe
+from mytrader.engine.universe import Universe, refresh_universe
+from mytrader.providers.alpaca_assets import AlpacaAssets
 from mytrader.providers.yahoo_facts import YahooFacts
 from mytrader.providers.alpaca import AlpacaProvider
 from mytrader.providers.demo import DemoMarket, demo_accounts, demo_positions
@@ -105,6 +106,7 @@ class Container:
         demo: bool = False,
         scanner: Callable[["Container"], Scanner] | None = None,
         signal_engine: Callable[["Container"], SignalEngine] | None = None,
+        universe_job: Callable[["Container"], Callable[[], Awaitable[object]]] | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
@@ -130,6 +132,7 @@ class Container:
         Base.metadata.create_all(engine, tables=[SetupStatsRow.__table__])
         client = AsyncAnthropic(api_key=settings.anthropic_api_key) if settings.anthropic_api_key else None
         self.opinion = SecondOpinion(client, self.ledger, self.signals, settings)
+        self._universe_job = universe_job(self) if universe_job else None
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None
         self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
@@ -183,6 +186,10 @@ class Container:
             universe = Universe(c.engine)
             return Scanner(universe.load, alpaca, c.held_symbols, alpaca.get_movers)
 
+        def make_universe_job(c: "Container"):
+            assets = AlpacaAssets(settings.alpaca_api_key, settings.alpaca_api_secret)
+            return lambda: refresh_universe(Universe(c.engine), assets, daily_cache, c.settings, c.clock())
+
         def make_engine_(c: "Container") -> SignalEngine:
             return SignalEngine(
                 c.signals, c.scanner, c.portfolio, c.regime, c.status, iex.get_bars, daily_cache.get,
@@ -202,6 +209,7 @@ class Container:
             config_path=config_path or config.DEFAULT_CONFIG_PATH,
             scanner=make_scanner,
             signal_engine=make_engine_,
+            universe_job=make_universe_job,
         )
 
     def _seed_demo_history(self) -> None:
@@ -244,8 +252,11 @@ class Container:
         return await self._sync()
 
     async def close_session(self, day: date) -> bool:
-        """A sync, then close_day under the same lock. No good sync, no close: the next session's
-        first sync catches the day up."""
+        """End the day's signals, then a sync and close_day under the same lock. No good sync, no
+        close: the next session's first sync catches the day up."""
+        if self.signal_engine is not None:
+            await self.signal_engine.finish_day(self.clock())
+            await self.publish("signals")
         return await self._sync(lambda: self.portfolio.close_day(day))
 
     async def _sync(self, then: Callable[[], None] | None = None) -> bool:
@@ -275,7 +286,7 @@ class Container:
             self.monitor.auth_ok()
         if ok:
             await self.monitor.evaluate(self.goals_view(), self._today())
-        await self.publish("portfolio", "goals", "status")
+        await self.publish("portfolio", "goals", "status", "guard")
 
     async def refresh_regime(self) -> None:
         await self.regime.refresh()
@@ -291,7 +302,7 @@ class Container:
     async def scan(self) -> None:
         if self.signal_engine is not None:
             await self.signal_engine.scan(self.clock())
-            await self.publish("signals")
+            await self.publish("signals", "guard", "in_play")
 
     async def movers(self) -> None:
         if self.scanner is not None:
@@ -299,11 +310,21 @@ class Container:
 
     async def premarket(self) -> None:
         if self.scanner is not None:
-            await self.scanner.premarket()
+            await self.ensure_universe()
+            gappers = await self.scanner.premarket()
+            await self.signal_engine.preload(gappers[:30], self.clock())
+            await self.publish("in_play")
+
+    async def ensure_universe(self) -> None:
+        """Without a universe nothing can signal, so build one on the first run."""
+        if self._universe_job is not None and not Universe(self.engine).load():
+            await self._universe_job()
 
     async def nightly(self) -> None:
         """Swing signals on today's completed bars, and tomorrow's watch list."""
         if self.signal_engine is not None:
+            if self._universe_job is not None:
+                await self._universe_job()
             members = Universe(self.engine).load()
             made = await self.signal_engine.scan_swing([m.symbol for m in members], self.clock())
             self.scanner.watch([s.symbol for s in made])
@@ -367,7 +388,9 @@ class Container:
     # --- views ----------------------------------------------------------------------------
 
     def guard_view(self) -> Guard:
-        return evaluate(self.goals_view(), self.signals, self.clock(), self.settings)
+        alpaca = self.status.snapshot().get("alpaca")
+        data_ok = not self.portfolio.view().is_stale and (alpaca is None or alpaca.state == "live")
+        return evaluate(self.goals_view(), self.signals, self.clock(), self.settings, data_ok)
 
     def in_play_view(self) -> list[dict]:
         if self.demo:

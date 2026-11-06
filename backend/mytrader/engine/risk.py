@@ -105,6 +105,8 @@ def plan_trade(
         return None
 
     warnings = ["Confirm it's tradable in Robinhood"]
+    if spread_pct is None:
+        warnings.append("Spread not checked")
     if not long:
         warnings.append("Confirm you can borrow before entering")
         if _squeeze_risk(facts):

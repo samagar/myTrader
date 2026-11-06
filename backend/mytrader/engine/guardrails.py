@@ -6,11 +6,12 @@ from typing import Literal
 
 from mytrader.config import Settings
 from mytrader.engine.indicators import NY
+from mytrader.portfolio.calendar import is_market_open
 
 BREAK_AFTER_LOSSES = 2
 OPENING_END = time(9, 35)
 MIDDAY = (time(11, 30), time(13, 30))
-State = Literal["open", "a_plus_only", "paused", "unknown"]
+State = Literal["open", "a_plus_only", "paused", "unknown", "stale"]
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,8 @@ def _streak(taken: list) -> int:
 
 
 def _time_warning(now: datetime) -> str | None:
+    if not is_market_open(now):
+        return None
     t = now.astimezone(NY).time()
     if t < OPENING_END:
         return "First 5 minutes are volatile"
@@ -45,7 +48,7 @@ def _time_warning(now: datetime) -> str | None:
     return None
 
 
-def evaluate(goals, store, now: datetime, settings: Settings) -> Guard:
+def evaluate(goals, store, now: datetime, settings: Settings, data_ok: bool = True) -> Guard:
     taken = store.taken_today()
     limit = settings.signals.max_trades_per_day
     streak = _streak(taken)
@@ -57,6 +60,11 @@ def evaluate(goals, store, now: datetime, settings: Settings) -> Guard:
     elif goals.goal_hit:
         state = "a_plus_only"
         reasons.append("Goal hit, lock it in: only A+ signals from here")
+    if goals.today_known and not goals.alerts_allowed:
+        reasons.append("Day P&L is an estimate, so goal and loss alerts are off")
+    if not data_ok:
+        state = "stale"
+        reasons.insert(0, "Market data is out of date, so no new signals")
     if goals.today_known and goals.loss_limit_hit:
         state = "paused"
         reasons.insert(0, "Daily loss limit reached")

@@ -11,8 +11,9 @@ from mytrader.providers.yahoo_facts import Facts
 
 BASE = 50
 HIGH_RVOL = Decimal("3")
+SWING_VOLUME_DAYS = 20
 HIGH_REWARD_RISK = Decimal("2.5")
-SHORT_IN_UPTREND_MIN = 80
+SHORT_IN_UPTREND_MIN = 65
 OPENING_END = time(9, 35)
 MIDDAY = (time(11, 30), time(13, 30))
 
@@ -38,10 +39,27 @@ def _regime_points(trigger: Trigger, regime: Regime | None) -> tuple[int, Check 
     return -15, Check(False, f"Against the market: {regime.label.lower()}")
 
 
-def _strength_points(trigger: Trigger, ctx: MarketContext, spy: Decimal | None) -> tuple[int, Check | None]:
-    if spy is None or ctx.prior is None or not ctx.bars_1m or not ctx.prior.close:
+def _last_close(ctx: MarketContext) -> Decimal | None:
+    bars = ctx.bars_1m or ctx.daily
+    return bars[-1].close if bars else None
+
+
+def _volume_points(trigger: Trigger, ctx: MarketContext) -> tuple[int, Check | None]:
+    ratio = ctx.rvol
+    if trigger.style == "swing" and len(ctx.daily) > SWING_VOLUME_DAYS:
+        past = ctx.daily[-SWING_VOLUME_DAYS - 1: -1]
+        average = sum(b.volume for b in past) / Decimal(SWING_VOLUME_DAYS)
+        ratio = ctx.daily[-1].volume / average if average else None
+    if ratio is None or ratio < HIGH_RVOL:
         return 0, None
-    change = (ctx.bars_1m[-1].close / ctx.prior.close - 1) * 100
+    return 10, Check(True, f"Relative volume {ratio:.1f}x")
+
+
+def _strength_points(trigger: Trigger, ctx: MarketContext, spy: Decimal | None) -> tuple[int, Check | None]:
+    last = _last_close(ctx)
+    if spy is None or ctx.prior is None or last is None or not ctx.prior.close:
+        return 0, None
+    change = (last / ctx.prior.close - 1) * 100
     if (change > spy) == (trigger.side == "long") and change != spy:
         return 10, Check(True, "Stronger than SPY" if trigger.side == "long" else "Weaker than SPY")
     return 0, None
@@ -72,7 +90,7 @@ def score(
     checks = [Check(True, r) for r in trigger.reasons]
     parts = [
         _regime_points(trigger, regime),
-        (10, Check(True, f"Relative volume {ctx.rvol:.1f}x")) if ctx.rvol is not None and ctx.rvol >= HIGH_RVOL else (0, None),
+        _volume_points(trigger, ctx),
         (10, Check(True, f"Reward to risk {plan.reward_risk:.1f}")) if plan.reward_risk >= HIGH_REWARD_RISK else (0, None),
         _strength_points(trigger, ctx, spy_change_pct),
         (5, Check(True, "Setup is beating its backtest")) if beating_backtest else (0, None),

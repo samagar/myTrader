@@ -14,6 +14,7 @@ from mytrader.engine.setups import SETUPS
 from mytrader.engine.signals import SignalStore
 from mytrader.models import Bar, Quote
 from mytrader.portfolio.calendar import session_close, sessions_between
+from mytrader.providers.alpaca import BadRequest
 from mytrader.providers.base import ProviderError
 from mytrader.providers.status import StatusRegistry
 from mytrader.providers.yahoo_facts import UNKNOWN
@@ -46,7 +47,7 @@ class Feed:
     async def intraday(self, symbols, timeframe, start, end):
         self.calls.append(("intraday", list(symbols)))
         if self.bad & set(symbols):
-            raise ProviderError("refused")
+            raise BadRequest("refused")
         return {s: [b for b in minute_bars(s, minutes=self.minutes) if b.ts <= end] for s in symbols}
 
     async def daily(self, symbols, timeframe, start, end):
@@ -86,14 +87,14 @@ def db(tmp_path):
 
 def allow(db, *setups):
     for s in setups:
-        save_stats(db, s, SetupStats(200, D("0.5"), D(2), D(-1), D("0.5"), D(5)))
+        save_stats(db, s, SetupStats(200, D("0.5"), D(2), D(-1), D("0.5"), D(5), D("0.4")))
 
 
 def build(db, symbols=("AAA",), feed=None, stale=False, status=None, equity="100000", clock=None):
     feed = feed or Feed()
     status = status or StatusRegistry()
     status.ok("alpaca")
-    scanner = SimpleNamespace(in_play=list(symbols))
+    scanner = SimpleNamespace(in_play=list(symbols), eligible=lambda s: s != "HELD")
     clock = clock or (lambda: SCAN)
     store = SignalStore(db, clock)
     return SignalEngine(
@@ -111,8 +112,46 @@ async def test_breakout_makes_a_signal(db):
 
 async def test_one_bad_symbol_does_not_stop_the_scan(db):
     allow(db, GOOD)
-    made = await build(db, ("AAA", "ZYNE^", "BBB"), Feed(bad=["ZYNE^"])).scan(SCAN)
+    feed = Feed(bad=["BAD1"])
+    made = await build(db, ("AAA", "ZYNE^", "BAD1", "BBB"), feed).scan(SCAN)
     assert {s.symbol for s in made} == {"AAA", "BBB"}
+    asked = [s for _, symbols in feed.calls for s in symbols]
+    assert "ZYNE^" not in asked  # a symbol Alpaca can't accept never joins a batch
+    assert len(feed.calls) <= 5  # a refused batch is halved, not retried one at a time
+
+
+async def test_a_provider_outage_is_not_retried_symbol_by_symbol(db):
+    allow(db, GOOD)
+    calls = []
+
+    async def down(symbols, *a):
+        calls.append(symbols)
+        raise ProviderError("down")
+
+    feed = Feed()
+    feed.intraday = down
+    assert await build(db, ("AAA", "BBB", "CCC"), feed).scan(SCAN) == []
+    assert len(calls) == 1
+
+
+async def test_holdings_outside_the_universe_make_no_signals(db):
+    allow(db, GOOD)
+    assert await build(db, ("HELD",)).scan(SCAN) == []
+
+
+async def test_a_failed_history_load_is_tried_again(db):
+    allow(db, GOOD)
+    feed = Feed()
+    real, calls = feed.history, []
+
+    async def flaky(symbols, *a):
+        calls.append(symbols)
+        return {} if len(calls) == 1 else await real(symbols, *a)
+
+    feed.history = flaky
+    e = build(db, feed=feed)
+    await e.scan(SCAN)
+    assert len(await e.scan(SCAN + timedelta(seconds=30))) == 1
 
 
 async def test_no_signals_while_stale(db):
@@ -239,7 +278,7 @@ def guarded(db, g, sent, **kw):
 
 
 def goals_view(**kw):
-    base = dict(today_known=True, goal_hit=False, loss_limit_hit=False,
+    base = dict(today_known=True, goal_hit=False, loss_limit_hit=False, alerts_allowed=True,
                 loss_limit_used_usd=D(0), loss_limit_usd=D(500))
     return SimpleNamespace(**{**base, **kw})
 
@@ -273,3 +312,35 @@ async def test_unknown_guard_shows_signals_but_sends_no_alert(db):
     sent = []
     made = await guarded(db, goals_view(today_known=False), sent).scan(SCAN)
     assert len(made) == 1 and sent == []
+
+
+async def test_finish_day_ends_intraday_signals_after_the_close(db):
+    from datetime import datetime, timezone
+
+    allow(db, GOOD)
+    e = build(db)
+    await e.scan(SCAN)
+    e._store.resolve_tick("AAA", D("101.5"), SCAN + timedelta(seconds=30))
+    await e.finish_day(datetime(2026, 11, 5, 21, 5, tzinfo=timezone.utc))
+    assert e._store.open() == []
+
+
+async def test_signals_left_open_are_walked_through_missed_days(db):
+    from datetime import datetime, timezone
+
+    allow(db, "base_breakout_long")
+    e = build(db)
+    plan = SimpleNamespace(entry_low=D(100), entry_high=D("100.5"), stop=D(99), target=D(103), reward_risk=D(2),
+                           shares=1, risk_usd=D(1), valid_until=SCAN + timedelta(days=1), invalidate_price=D(101), warnings=[])
+    trig = SimpleNamespace(setup="base_breakout_long", style="swing", side="long", reasons=[])
+    s = e._store.add("AAA", trig, plan, SimpleNamespace(score=70, checklist=[]), True)
+    next_day = datetime(2026, 11, 6, 5, tzinfo=timezone.utc)
+    feed = Feed()
+
+    async def daily(symbols, timeframe, start, end):
+        return {"AAA": [Bar("AAA", next_day, D("100.2"), D(104), D(100), D(103), 1)]}
+
+    e._daily = daily
+    later = datetime(2026, 11, 9, 15, 0, tzinfo=timezone.utc)
+    await e._catch_up(later)
+    assert e._store.get(s.id).state == "target"
