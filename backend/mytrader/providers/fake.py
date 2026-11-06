@@ -18,10 +18,15 @@ class FakePortfolioProvider:
         self.positions = list(positions or [])
         self.realized = dict(realized or {})
         self._error: Exception | None = None
+        self._realized_error: Exception | None = None
 
     def fail_with(self, exc: Exception | None) -> None:
         """Make every call raise exc; pass None to recover."""
         self._error = exc
+
+    def fail_realized_with(self, exc: Exception | None) -> None:
+        """Make only get_realized_pnl raise exc; pass None to recover."""
+        self._realized_error = exc
 
     def add_cash(self, amount: Decimal) -> None:
         """Raise equity on the account snapshot(s) by amount."""
@@ -45,6 +50,8 @@ class FakePortfolioProvider:
 
     async def get_realized_pnl(self, day: date) -> Decimal:
         self._check()
+        if self._realized_error is not None:
+            raise self._realized_error
         return self.realized.get(day, Decimal("0"))
 
 
