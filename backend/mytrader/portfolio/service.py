@@ -344,6 +344,25 @@ def _holdings(lots: list[Position] | list[_Lot]) -> set[tuple[str, str, Decimal,
     return {(lot.account_id, lot.symbol, lot.qty, lot.avg_cost) for lot in lots}
 
 
+def _sale_unread(
+    realized: Decimal | None,
+    carry: Decimal | None,
+    prior: list[_Lot],
+    now: list[Position] | list[_Lot],
+) -> bool:
+    """Whether a realized figure of exactly 0 cannot be right: a baseline lot was sold down, closed
+    or flipped, and no carry books it. An empty broker reply reads as 0, and taking it here would
+    show the sale as a loss of the gain already earned. A sale exactly at cost looks the same."""
+    if realized != 0 or carry != 0:
+        return False
+    held = {(p.account_id, p.symbol): p.qty for p in now}
+    for lot in prior:
+        qty = held.get((lot.account_id, lot.symbol), Decimal("0"))
+        if qty * lot.qty <= 0 or abs(qty) < abs(lot.qty):
+            return True
+    return False
+
+
 def _market_move(
     positions: list[Position],
     views: list[PositionView],
@@ -685,9 +704,17 @@ class PortfolioService:
                     continue
                 stored = json.loads(row.payload_json)
                 if stored["realized"] is None:
+                    lots = _lots_from_json(json.loads(baseline.positions_json)["lots"])
+                    unread = _sale_unread(
+                        realized, Decimal(carry), lots, _lots_from_json(stored["lots"])
+                    )
+                    if unread and _trading_day(self._clock()) == day:
+                        continue  # a real figure may still come; the next session cannot wait
                     # No read matched the lots, so this one has to. A sale after the lots would
                     # sit in this day and offset in the next: flag both.
                     stored.update(realized=str(realized), unmatched=True, move_complete=False)
+                    if unread:
+                        stored["market_move"] = None  # the day stays unknown, not a false loss
                     row.payload_json = json.dumps(stored)
                 if stored["market_move"] is not None:
                     _record_day(
@@ -704,8 +731,9 @@ class PortfolioService:
     async def _fill_carry(self, day: date) -> None:
         """Read the realized P&L booked after the baseline's lots and before `day`.
 
-        Stays unread if the read fails or the closing figure is not known yet; a later sync
-        retries. Only sessions are queried: other dates may have no realized P&L window.
+        Stays unread if the read fails, the closing figure is not known yet, or the read comes
+        back 0 against a non-zero closing figure, which is an empty reply and not a reversal; a
+        later sync retries. Only sessions are queried: other dates may have no realized P&L window.
         """
         with session_scope(self._engine) as session:
             row = session.get(DailyBaseline, day)
@@ -729,10 +757,13 @@ class PortfolioService:
         except Exception as exc:  # noqa: BLE001 - same boundary as _fetch
             self._status.failed(ROBINHOOD, exc)
             return
+        total = sum(read, Decimal("0"))
+        if total == 0 and saved != 0:
+            return
         with session_scope(self._engine) as session:
             row = session.get(DailyBaseline, day)
             if row is not None:
-                stored["carry"] = str(sum(read, Decimal("0")) - saved)
+                stored["carry"] = str(total - saved)
                 if closed["unmatched"]:
                     stored["basis"] = "approximate"
                 row.positions_json = json.dumps(stored)
@@ -822,10 +853,12 @@ class PortfolioService:
         equity = sum((a.equity for a in fetched.accounts), Decimal("0"))
         buying_power = sum((a.buying_power for a in fetched.accounts), Decimal("0"))
         last = self._state if self._state and self._state.view.trading_day == day else None
-        read = fetched.realized is not None
-        realized = fetched.realized if read else (last.view.realized_broker if last else None)
         with session_scope(self._engine) as session:
             baseline = self._baseline(session, day)
+            read = fetched.realized is not None and not _sale_unread(
+                fetched.realized, baseline.carry, baseline.lots, fetched.positions
+            )
+            realized = fetched.realized if read else (last.view.realized_broker if last else None)
             prior_read = None if read else (last.read_lots if last else None)
             # Holdings changed while realized P&L was down, so the old figure no longer fits.
             matched = read or (

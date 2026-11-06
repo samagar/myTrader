@@ -1101,6 +1101,112 @@ def sold_by_friday(fake_portfolio, fake_quotes, clock, realized, close="150"):
     fake_quotes.quotes = {"AAPL": quote(price=close, prior_close=close, ts=clock.now)}
 
 
+MON_10AM_ET = FRI_10AM_ET + timedelta(days=3)
+
+
+async def sold_friday_with_an_empty_reply(service, fake_portfolio, fake_quotes, clock):
+    """100 shares at cost 150, prior close 198, sold Friday. True day +200, broker realized 5000."""
+    await hold_through_thursday(service, fake_portfolio, fake_quotes, "150", "198")
+    service.close_day(THU)
+    sold_by_friday(fake_portfolio, fake_quotes, clock, {}, close="198")
+    return await service.sync()
+
+
+async def test_sale_day_with_an_empty_reply_is_unknown_not_a_loss(
+    service, fake_portfolio, fake_quotes, clock
+):
+    v = await sold_friday_with_an_empty_reply(service, fake_portfolio, fake_quotes, clock)
+    assert v.day_pnl is None and v.day_pnl_pct is None and v.realized_today is None
+    assert v.day_pnl_complete is False and v.realized_failed is True
+
+
+async def test_sale_day_recovers_on_a_real_read(service, fake_portfolio, fake_quotes, clock):
+    await sold_friday_with_an_empty_reply(service, fake_portfolio, fake_quotes, clock)
+    fake_portfolio.realized = {FRI: D("5000")}
+    v = await service.sync()
+    assert v.day_pnl == D("200") and v.day_pnl_complete is True
+
+
+async def test_empty_reply_does_not_replace_a_good_read_after_a_sale(
+    service, fake_portfolio, fake_quotes, clock
+):
+    await sold_friday_with_an_empty_reply(service, fake_portfolio, fake_quotes, clock)
+    fake_portfolio.realized = {FRI: D("5000")}
+    await service.sync()
+    fake_portfolio.realized = {}
+    assert (await service.sync()).day_pnl == D("200")
+
+
+async def test_partial_sale_with_an_empty_reply_is_unknown(
+    service, fake_portfolio, fake_quotes, clock
+):
+    await hold_through_thursday(service, fake_portfolio, fake_quotes, "150", "198")
+    service.close_day(THU)
+    sold_by_friday(fake_portfolio, fake_quotes, clock, {}, close="198")
+    fake_portfolio.positions = [position(qty="40", avg_cost="150")]
+    assert (await service.sync()).day_pnl is None
+
+
+async def test_sale_day_with_an_empty_reply_records_no_result_until_read(
+    service, fake_portfolio, fake_quotes, clock, engine
+):
+    await sold_friday_with_an_empty_reply(service, fake_portfolio, fake_quotes, clock)
+    service.close_day(FRI)
+    await service.sync()  # still empty, still Friday
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, FRI) is None
+    fake_portfolio.realized = {FRI: D("5000")}
+    await service.sync()
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, FRI).pnl == D("200")
+
+
+async def test_empty_sale_day_gives_way_at_the_next_session_with_no_false_loss(
+    service, fake_portfolio, fake_quotes, clock, engine
+):
+    await sold_friday_with_an_empty_reply(service, fake_portfolio, fake_quotes, clock)
+    service.close_day(FRI)
+    clock.now = MON_10AM_ET
+    fake_quotes.quotes = {}
+    v = await service.sync()
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, FRI) is None  # unknown, never -4800
+    assert v.day_pnl == D("0") and v.baseline_approximate is True  # Monday is not held up
+
+
+async def test_empty_re_read_leaves_carry_unread(service, fake_portfolio, fake_quotes, clock):
+    fake_portfolio.realized = {THU: D("5000")}
+    await hold_through_thursday(service, fake_portfolio, fake_quotes, "150", "198")
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(price="200", prior_close="198", ts=clock.now)}
+    fake_portfolio.realized = {}
+    v = await service.sync()
+    assert v.day_pnl is None and v.day_pnl_complete is False
+    fake_portfolio.realized = {THU: D("5000")}
+    v = await service.sync()
+    assert v.day_pnl == D("200") and v.day_pnl_complete is True
+
+
+async def test_no_sale_day_with_zero_realized_is_known(service, fake_portfolio, fake_quotes, clock):
+    await hold_through_thursday(service, fake_portfolio, fake_quotes, "150", "198")
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(price="200", prior_close="198", ts=clock.now)}
+    v = await service.sync()
+    assert v.day_pnl == D("200") and v.day_pnl_complete is True
+    assert v.realized_failed is False
+
+
+async def test_buying_more_with_zero_realized_is_known(service, fake_portfolio, fake_quotes, clock):
+    await hold_through_thursday(service, fake_portfolio, fake_quotes, "150", "198")
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_portfolio.positions = [position(qty="110", avg_cost="155")]
+    fake_quotes.quotes = {"AAPL": quote(price="200", prior_close="198", ts=clock.now)}
+    assert (await service.sync()).day_pnl_complete is True
+
+
 @pytest.mark.parametrize(
     "avg_cost,gain",
     [pytest.param("100", "5000", id="winner"), pytest.param("200", "-5000", id="loser")],
