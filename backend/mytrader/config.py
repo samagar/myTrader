@@ -4,7 +4,7 @@ from typing import Literal
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -14,19 +14,19 @@ SECRET_KEYS = ("alpaca_api_key", "alpaca_api_secret", "ntfy_topic")
 
 
 class Goals(BaseModel):
-    daily_pct: Decimal = Decimal("2")
-    weekly_pct: Decimal = Decimal("10")
-    monthly_pct: Decimal = Decimal("40")
+    daily_pct: Decimal = Field(Decimal("2"), gt=0)
+    weekly_pct: Decimal = Field(Decimal("10"), gt=0)
+    monthly_pct: Decimal = Field(Decimal("40"), gt=0)
 
 
 class Risk(BaseModel):
-    daily_loss_limit_pct: Decimal = Decimal("1")
-    pdt_warn_equity: Decimal = Decimal("27500")
+    daily_loss_limit_pct: Decimal = Field(Decimal("1"), gt=0)
+    pdt_warn_equity: Decimal = Field(Decimal("27500"), ge=0)
 
 
 class Alerts(BaseModel):
-    max_per_hour: int = 6
-    cooldown_minutes: int = 30
+    max_per_hour: int = Field(6, ge=0)
+    cooldown_minutes: int = Field(30, ge=0)
     quiet_start: str | None = None  # "HH:MM", New York local time; may cross midnight
     quiet_end: str | None = None
 
@@ -98,8 +98,9 @@ class Settings(BaseSettings):
     ntfy_topic: str = ""
 
 
-def load_settings(path: Path | None = None) -> Settings:
-    """Defaults < config.yaml < .env < environment. Secrets are allowed only in .env/environment."""
+def load_settings(path: Path | None = None, *, use_env_file: bool = True) -> Settings:
+    """Defaults < config.yaml < .env < environment. Secrets are allowed only in .env/environment.
+    Demo mode passes use_env_file=False: it needs no keys, so it does not read them."""
     data: dict = {}
     cfg = Path(path) if path is not None else DEFAULT_CONFIG_PATH
     if cfg.is_file():
@@ -109,4 +110,4 @@ def load_settings(path: Path | None = None) -> Settings:
         raise ValueError(
             f"{cfg}: secrets must live in .env, not config.yaml; remove: {', '.join(found)}"
         )
-    return Settings(_env_file=ENV_FILE, **data)
+    return Settings(_env_file=ENV_FILE if use_env_file else None, **data)

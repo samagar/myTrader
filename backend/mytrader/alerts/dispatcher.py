@@ -23,6 +23,12 @@ class Alert:
     title: str
     body: str
     priority: Literal["normal", "critical"] = "normal"
+    scope: str | None = None  # the date, for an alert that fires once a day
+
+    @property
+    def dedupe_key(self) -> str:
+        """What the cooldown tracks: key plus scope, so a new day is a new alert."""
+        return self.key if self.scope is None else f"{self.key}:{self.scope}"
 
 
 class AlertDispatcher:
@@ -52,7 +58,7 @@ class AlertDispatcher:
 
     async def _send(self, alert: Alert) -> Result:
         now = self.clock()
-        last = self._last_by_key.get(alert.key)
+        last = self._last_by_key.get(alert.dedupe_key)
         if last is not None and now - last < timedelta(minutes=self.cfg.cooldown_minutes):
             return "cooldown"
         critical = alert.priority == "critical"
@@ -76,5 +82,5 @@ class AlertDispatcher:
             log.error("alert %r not delivered: every channel failed", alert.key)
             return "failed"
         self._sent.append(now)
-        self._last_by_key[alert.key] = now
+        self._last_by_key[alert.dedupe_key] = now
         return "sent"

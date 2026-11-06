@@ -54,3 +54,28 @@ def test_yaml_rejects_secrets(tmp_path, key):
     p.write_text(f"{key}: nope\n")
     with pytest.raises(ValueError, match="secrets must live in .env"):
         load_settings(p)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "NaN", "Infinity"])
+def test_goal_must_be_positive_and_finite(tmp_path, value):
+    p = tmp_path / "c.yaml"
+    p.write_text(f"goals:\n  weekly_pct: {value}\n")
+    with pytest.raises(ValueError):
+        load_settings(p)
+
+
+def test_loss_limit_must_be_positive(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("risk:\n  daily_loss_limit_pct: 0\n")
+    with pytest.raises(ValueError):
+        load_settings(p)
+
+
+def test_env_file_can_be_skipped(tmp_path, monkeypatch):
+    from mytrader import config
+
+    env = tmp_path / "x.env"
+    env.write_text("NTFY_TOPIC=from-env-file\n")
+    monkeypatch.setattr(config, "ENV_FILE", env)
+    assert load_settings(None).ntfy_topic == "from-env-file"
+    assert load_settings(None, use_env_file=False).ntfy_topic == ""
