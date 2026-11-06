@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from mytrader.config import Settings
 from mytrader.db import make_engine, session_scope
 from mytrader.models import AccountSnapshot, Position, Quote
-from mytrader.portfolio.service import PortfolioService
+from mytrader.portfolio.service import PortfolioService, PositionView, _open_day_pnl
 from mytrader.portfolio.tables import DailyBaseline, DailyPnl, HoldingsSnapshot
 from mytrader.providers.base import AuthExpired, ProviderError
 from mytrader.providers.fake import FakePortfolioProvider, FakeQuoteProvider
@@ -287,6 +287,24 @@ async def test_no_price_is_left_out_not_zero(service, fake_portfolio, fake_quote
     assert v.unpriced_symbols == ["XYZ"] and v.day_pnl_complete is False
     assert v.day_pnl == D("50")
     assert sum(p.market_value for p in v.positions if p.market_value is not None) == D("1050")
+
+
+def row(symbol, day_pnl):
+    return PositionView(symbol, D("1"), None, None, day_pnl, None, ["A1"], "none")
+
+
+@pytest.mark.parametrize(
+    "rows, complete, expected",
+    [
+        ([], True, D("0")),  # all cash: nothing is unknown
+        ([row("A", D("5")), row("B", D("7"))], True, D("12")),
+        ([row("A", D("5")), row("B", None)], False, D("5")),  # partial, and flagged
+        ([row("A", D("5")), row("B", None)], True, None),  # partial with no flag
+        ([row("A", None), row("B", None)], False, None),  # nothing known is not $0
+    ],
+)
+def test_open_day_pnl_is_partial_only_when_flagged(rows, complete, expected):
+    assert _open_day_pnl(rows, complete) == expected
 
 
 async def test_every_symbol_priced_is_complete(service):
@@ -1220,16 +1238,129 @@ async def test_weekend_view_keeps_last_trading_day(
     assert count_baselines(engine) == 1
 
 
-async def test_first_run_on_a_weekend_writes_no_baseline(service, saturday_clock, engine):
+async def test_weekend_sync_applies_fresh_balances_and_holdings(
+    make_service, fake_portfolio, fake_quotes, clock, engine
+):
+    fake_portfolio.realized = {THU: D("25")}
+    thursday = await make_service().sync()
+    clock.now = SAT_NOON_ET
+    fake_portfolio.accounts = [account(equity="120000", buying_power="25000")]
+    fake_portfolio.positions = [position(), position("MSFT", "3", "200")]
+    fake_quotes.quotes = {
+        "AAPL": quote(price="105", prior_close="105", ts=FRI_10AM_ET),
+        "MSFT": quote("MSFT", "210", "210", ts=FRI_10AM_ET),
+    }
+    v = await make_service().sync()
+    assert v.equity == D("120000") and v.buying_power == D("25000")
+    assert [p.symbol for p in v.positions] == ["AAPL", "MSFT"]
+    assert by_symbol(v, "MSFT").market_value == D("630")
+    assert v.synced_at == SAT_NOON_ET
+    assert v.as_of == FRI_10AM_ET
+    assert v.day_pnl == thursday.day_pnl and v.day_pnl_pct == thursday.day_pnl_pct
+    assert v.realized_today == thursday.realized_today
+    assert v.open_day_pnl == thursday.open_day_pnl
+    assert v.day_pnl_complete == thursday.day_pnl_complete
+    assert v.baseline_equity == D("100000") and v.trading_day == THU
+    assert count_baselines(engine) == 1
+
+
+async def test_weekend_sync_survives_a_restart(make_service, fake_portfolio, clock):
+    await make_service().sync()
+    clock.now = SAT_NOON_ET
+    fake_portfolio.add_cash(D("20000"))
+    await make_service().sync()
+    assert make_service().view().equity == D("120000")
+    assert make_service().view().synced_at == SAT_NOON_ET
+
+
+async def test_weekend_sync_keeps_day_pnl_only_on_unchanged_rows(
+    service, fake_portfolio, fake_quotes, clock
+):
+    fake_portfolio.positions = [position(), position("MSFT", "2", "90")]
+    fake_quotes.quotes["MSFT"] = quote("MSFT")
+    thursday = await service.sync()
+    clock.now = SAT_NOON_ET
+    fake_portfolio.positions = [position(), position("MSFT", "5", "90"), position("NEW", "1", "90")]
+    fake_quotes.quotes["NEW"] = quote("NEW")
     v = await service.sync()
-    assert v.equity == D("100000") and v.day_pnl == D("50")
-    assert v.baseline_equity is None and v.day_pnl_pct is None
+    assert by_symbol(v, "AAPL").day_pnl == by_symbol(thursday, "AAPL").day_pnl
+    assert by_symbol(v, "MSFT").day_pnl is None
+    assert by_symbol(v, "NEW").day_pnl is None
+    assert v.open_day_pnl == thursday.open_day_pnl
+
+
+async def test_weekend_sync_leaves_the_closed_day_and_next_baseline_alone(
+    service, fake_portfolio, fake_quotes, clock, engine, monkeypatch
+):
+    fake_portfolio.realized = {THU: D("25"), FRI: D("0")}
+    await service.sync()
+    clock.now = SAT_NOON_ET
+    fake_portfolio.positions = []
+    fake_portfolio.add_cash(D("20000"))
+    fake_quotes.quotes = {"AAPL": quote(price="105", prior_close="105", ts=FRI_10AM_ET)}
+    await service.sync()
+    service.close_day(THU)
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).pnl == D("75")
+    clock.now = SAT_NOON_ET + timedelta(days=2) - timedelta(hours=2)  # Monday 10am
+    asked = []
+    read = fake_quotes.get_quotes
+
+    async def spy(symbols):
+        asked.extend(symbols)
+        return await read(symbols)
+
+    monkeypatch.setattr(fake_quotes, "get_quotes", spy)
+    await service.sync()
+    assert "AAPL" in asked  # still in Thursday's closing lots
+
+
+async def test_failed_weekend_sync_changes_nothing(service, fake_portfolio, clock):
+    thursday = await service.sync()
+    clock.now = SAT_NOON_ET
+    fake_portfolio.add_cash(D("20000"))
+    fake_portfolio.fail_with(ProviderError("x"))
+    v = await service.sync()
+    assert v.equity == thursday.equity and v.synced_at == thursday.synced_at
+
+
+async def test_first_run_on_a_weekend_has_unknown_day_pnl(service, saturday_clock, engine):
+    v = await service.sync()
+    assert v.equity == D("100000") and v.buying_power == D("5000")
+    assert v.day_pnl is None and v.day_pnl_pct is None and v.realized_today is None
+    assert v.open_day_pnl is None and v.day_pnl_complete is False
+    assert v.positions[0].market_value == D("1050") and v.positions[0].day_pnl is None
+    assert v.baseline_equity is None
     assert count_baselines(engine) == 0
 
 
-async def test_zero_pnl_with_no_baseline_stays_zero(service, saturday_clock, fake_quotes):
+async def test_flat_price_on_a_first_run_weekend_is_still_unknown(
+    service, saturday_clock, fake_quotes
+):
     fake_quotes.quotes = {"AAPL": quote(price="100")}
-    assert (await service.sync()).day_pnl_pct == D("0")
+    v = await service.sync()
+    assert v.day_pnl is None and v.day_pnl_pct is None and v.day_pnl_complete is False
+
+
+async def test_second_weekend_sync_after_a_first_run_stays_unknown(
+    service, saturday_clock, fake_portfolio
+):
+    await service.sync()
+    saturday_clock.now += timedelta(days=1)
+    fake_portfolio.add_cash(D("20000"))
+    v = await service.sync()
+    assert v.equity == D("120000") and v.day_pnl is None and v.open_day_pnl is None
+
+
+async def test_first_session_after_a_first_run_weekend_takes_a_baseline(
+    service, saturday_clock, fake_quotes, engine
+):
+    await service.sync()
+    saturday_clock.now += timedelta(days=2) - timedelta(hours=2)  # Monday 10am
+    fake_quotes.quotes = {"AAPL": quote(ts=saturday_clock.now)}
+    v = await service.sync()
+    assert v.day_pnl == D("50") and v.day_pnl_complete is True
+    assert count_baselines(engine) == 1
 
 
 async def test_holiday_writes_no_baseline(service, clock, engine):
@@ -1257,14 +1388,15 @@ async def test_fresh_during_market_hours(service):
     assert (await service.sync()).is_stale is False
 
 
-async def test_old_quotes_are_stale_during_market_hours(service, fake_quotes, clock):
-    fake_quotes.quotes = {"AAPL": quote(ts=clock.now - timedelta(seconds=61))}
-    assert (await service.sync()).is_stale is True
-
-
-async def test_exactly_at_the_limit_is_not_stale(service, fake_quotes, clock):
-    fake_quotes.quotes = {"AAPL": quote(ts=clock.now - timedelta(seconds=60))}
+async def test_old_quotes_with_a_fresh_sync_are_not_stale(service, fake_quotes, clock):
+    fake_quotes.quotes = {"AAPL": quote(ts=clock.now - timedelta(hours=2))}
     assert (await service.sync()).is_stale is False
+
+
+async def test_exactly_at_the_limit_is_not_stale(service, clock):
+    await service.sync()
+    clock.now += timedelta(seconds=60)
+    assert service.view().is_stale is False
 
 
 async def test_one_quiet_symbol_does_not_make_the_view_stale(
@@ -1304,10 +1436,11 @@ async def test_not_stale_outside_market_hours(service, fake_quotes, clock, now):
     assert (await service.sync()).is_stale is False
 
 
-async def test_half_day_is_stale_before_its_early_close(service, fake_quotes, clock):
-    clock.now = datetime(2026, 11, 27, 17, 59, tzinfo=UTC)
-    fake_quotes.quotes = {"AAPL": quote(ts=clock.now - timedelta(hours=3))}
-    assert (await service.sync()).is_stale is True
+async def test_half_day_is_stale_before_its_early_close(service, clock):
+    clock.now = datetime(2026, 11, 27, 17, 58, tzinfo=UTC)
+    await service.sync()
+    clock.now += timedelta(seconds=61)
+    assert service.view().is_stale is True
 
 
 async def test_no_data_is_stale_only_while_the_market_is_open(service, clock):

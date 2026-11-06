@@ -594,6 +594,14 @@ async def test_stream_restarts_only_when_held_symbols_change():
     await stream.stop()
 
 
+async def test_stream_failure_with_fresh_syncs_is_not_stale(container, clock, monkeypatch):
+    await container.tick()
+    monkeypatch.setattr(QuoteStream, "state", "failed")
+    clock.advance(seconds=30)
+    assert container.status_view()["stream"]["state"] == "failed"
+    assert container.portfolio.view().is_stale is False
+
+
 async def test_fatal_stream_error_records_status_and_stays_down():
     quotes, status = ScriptedQuotes(), StatusRegistry()
     stream = QuoteStream(quotes, lambda q: None, status)

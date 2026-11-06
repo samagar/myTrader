@@ -387,6 +387,15 @@ def _day_pct(day_pnl: Decimal | None, baseline_equity: Decimal | None) -> Decima
     return Decimal("0") if day_pnl == 0 else None
 
 
+def _open_day_pnl(views: list[PositionView], day_pnl_complete: bool) -> Decimal | None:
+    """The sum of the rows' day P&L. With a row unknown it is a partial total, shown only while
+    day_pnl_complete flags it; with no row known it is unknown. No rows at all is a true zero."""
+    known = [p.day_pnl for p in views if p.day_pnl is not None]
+    if len(known) < len(views) and (not known or day_pnl_complete):
+        return None
+    return sum(known, Decimal("0"))
+
+
 def _is_complete(move_complete: bool, basis: Basis, realized: Decimal) -> bool:
     """Realized P&L on a first-run baseline cannot be split from gains before today."""
     return move_complete and basis != "approximate" and not (basis == "first_run" and realized)
@@ -407,22 +416,29 @@ def _price(
     market_move, move_complete = _market_move(positions, views, baseline.lots, quotes)
     known = (realized_at_lots, baseline.carry, market_move)
     day_pnl = None if None in known else sum(known)
-    open_day_pnl = sum((p.day_pnl for p in views if p.day_pnl is not None), Decimal("0"))
+    complete = (
+        day_pnl is not None
+        and not realized_failed
+        and _is_complete(move_complete, baseline.basis, realized)
+    )
+    open_day_pnl = _open_day_pnl(views, complete)
     fields = {
         "day_pnl": day_pnl,
         "day_pnl_pct": _day_pct(day_pnl, baseline.equity),
-        "realized_today": None if day_pnl is None else day_pnl - open_day_pnl,
+        "realized_today": None if None in (day_pnl, open_day_pnl) else day_pnl - open_day_pnl,
         "open_day_pnl": open_day_pnl,
         "positions": views,
         "as_of": max((q.ts for q in quotes.values()), default=account_time),
         "unpriced_symbols": [p.symbol for p in views if p.price is None],
-        "day_pnl_complete": (
-            day_pnl is not None
-            and not realized_failed
-            and _is_complete(move_complete, baseline.basis, realized)
-        ),
+        "day_pnl_complete": complete,
     }
     return fields, market_move, move_complete
+
+
+def _closed_day_rows(views: list[PositionView], last: list[PositionView]) -> list[PositionView]:
+    """Fresh rows with the last session's day P&L, on holdings that have not changed since."""
+    kept = {(p.symbol, p.qty): p.day_pnl for p in last}
+    return [replace(v, day_pnl=kept.get((v.symbol, v.qty))) for v in views]
 
 
 def _first_run_lots(fetched: _Fetched) -> list[_Lot]:
@@ -528,17 +544,17 @@ class PortfolioService:
             self.last_sync_ok = fetched is not None
             if fetched is None:
                 return self.view()
-            # Quotes on a closed day have price == prior close, so recomputing would erase the
-            # last session's P&L. Keep it; a first run has nothing to keep.
             is_session = _is_session(_ny_date(started))
             if is_session:
                 self._ensure_baseline(day, fetched)
             await self._finish_pending_closes()
             if is_session:
                 await self._fill_carry(day)
-            if self._state is None or is_session:
-                # No await from here to the end of _apply, so no tick can slip in between.
-                self._apply(self._with_ticks(fetched, day), day, is_session)
+            # No await from here to the end of _apply, so no tick can slip in between.
+            if is_session:
+                self._apply(self._with_ticks(fetched, day), day)
+            else:
+                self._apply_closed(self._with_ticks(fetched, day), day)
             return self.view()
 
     def apply_tick(self, quote: Quote) -> bool:
@@ -756,14 +772,60 @@ class PortfolioService:
                 return {lot["symbol"] for lot in json.loads(row.positions_json)["lots"]}
         return {lot.symbol for lot in self._state.lots} if self._state else set()
 
-    def _apply(self, fetched: _Fetched, day: date, is_session: bool) -> None:
+    def _apply_closed(self, fetched: _Fetched, day: date) -> None:
+        """A closed day's sync: fresh balances and holdings, with P&L left as it stands.
+
+        Quotes on a closed day have price == prior close, so recomputing would erase the last
+        session's P&L. It stays with its trading_day, and the lots stay too: they are what the
+        next session's baseline and prior symbols come from. A first run has no baseline, so its
+        P&L is unknown.
+        """
+        last = self._state
+        views = _position_views(fetched.positions, fetched.quotes, [])
+        synced_at = self._clock()
+        fresh = {
+            "equity": sum((a.equity for a in fetched.accounts), Decimal("0")),
+            "buying_power": sum((a.buying_power for a in fetched.accounts), Decimal("0")),
+            "positions": _closed_day_rows(views, last.view.positions if last else []),
+            "as_of": max(
+                (q.ts for q in fetched.quotes.values()),
+                default=max(a.as_of for a in fetched.accounts),
+            ),
+            "synced_at": synced_at,
+            "is_stale": False,
+            "unpriced_symbols": [p.symbol for p in views if p.price is None],
+        }
+        if last is not None:
+            state = replace(last, view=replace(last.view, **fresh))
+        else:
+            view = PortfolioView(
+                day_pnl=None,
+                day_pnl_pct=None,
+                realized_today=None,
+                open_day_pnl=None,
+                trading_day=day,
+                baseline_equity=None,
+                realized_broker=fetched.realized,
+                realized_failed=fetched.realized is None,
+                day_pnl_complete=False,
+                baseline_approximate=False,
+                **fresh,
+            )
+            state = _State(view, _first_run_lots(fetched), None, None, None, False)
+        with session_scope(self._engine) as session:
+            session.add(
+                HoldingsSnapshot(ts=synced_at, kind="sync", payload_json=_state_to_json(state))
+            )
+        self._state = state
+
+    def _apply(self, fetched: _Fetched, day: date) -> None:
         equity = sum((a.equity for a in fetched.accounts), Decimal("0"))
         buying_power = sum((a.buying_power for a in fetched.accounts), Decimal("0"))
         last = self._state if self._state and self._state.view.trading_day == day else None
         read = fetched.realized is not None
         realized = fetched.realized if read else (last.view.realized_broker if last else None)
         with session_scope(self._engine) as session:
-            baseline = self._baseline(session, day, fetched, is_session)
+            baseline = self._baseline(session, day)
             prior_read = None if read else (last.read_lots if last else None)
             # Holdings changed while realized P&L was down, so the old figure no longer fits.
             matched = read or (
@@ -800,14 +862,9 @@ class PortfolioService:
                 HoldingsSnapshot(ts=synced_at, kind="sync", payload_json=_state_to_json(state))
             )
         self._state = state
-        if is_session:
-            self._live = _Live(day, fetched.positions, fetched.quotes, baseline, account_time)
+        self._live = _Live(day, fetched.positions, fetched.quotes, baseline, account_time)
 
-    def _baseline(
-        self, session: Session, day: date, fetched: _Fetched, is_session: bool
-    ) -> _Baseline:
-        if not is_session:
-            return _Baseline(None, "first_run", _first_run_lots(fetched), Decimal("0"))
+    def _baseline(self, session: Session, day: date) -> _Baseline:
         row = session.get(DailyBaseline, day)
         stored = json.loads(row.positions_json)
         return _Baseline(
@@ -846,11 +903,9 @@ class PortfolioService:
     def _is_stale(self, state: _State, now: datetime) -> bool:
         if not _market_open(now):
             return False
-        return (
-            state.view.realized_failed
-            or now - state.view.as_of > self._stale_after
-            or now - state.view.synced_at > self._stale_after
-        )
+        # Sync age, not trade age: a thinly traded holding can sit quiet for hours and still be
+        # right, and syncs reprice it whether or not the stream is up.
+        return state.view.realized_failed or now - state.view.synced_at > self._stale_after
 
     def _load_state(self) -> _State | None:
         with session_scope(self._engine) as session:
