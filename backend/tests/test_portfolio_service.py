@@ -1764,3 +1764,14 @@ async def test_last_sync_ok_reports_each_sync(service, fake_portfolio):
     fake_portfolio.fail_with(ProviderError("down"))
     await service.sync()
     assert service.last_sync_ok is False
+
+
+async def test_a_missing_price_is_logged_once_not_every_sync(
+    service, fake_portfolio, fake_quotes, caplog, monkeypatch
+):
+    monkeypatch.setattr("mytrader.portfolio.service._logged_no_price", set())
+    fake_portfolio.positions = [position(), position("MSFT", "1", "100")]
+    fake_quotes.quotes = {"MSFT": quote("MSFT", "100", "100")}
+    await service.sync()
+    await service.sync()
+    assert sum("No price for" in r.getMessage() for r in caplog.records) == 1

@@ -39,6 +39,7 @@ from mytrader.providers.base import PortfolioProvider, ProviderError, QuoteProvi
 from mytrader.providers.status import StatusRegistry
 
 log = logging.getLogger(__name__)
+_logged_no_price: set[str] = set()
 
 NY = ZoneInfo("America/New_York")
 ROBINHOOD = "robinhood"
@@ -312,7 +313,9 @@ def _position_view(
     elif broker_price is not None:
         price, source = broker_price, "broker"
     else:
-        log.warning("No price for %s; leaving it out of market value", symbol)
+        if symbol not in _logged_no_price:  # this runs on every tick
+            _logged_no_price.add(symbol)
+            log.warning("No price for %s; leaving it out of market value", symbol)
         return PositionView(symbol, qty, None, None, None, None, accounts, "none")
     day_parts = [_lot_day_pnl(p, prior.get((p.account_id, symbol)), price, quote) for p in lots]
     return PositionView(
