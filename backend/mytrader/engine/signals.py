@@ -158,6 +158,19 @@ class SignalStore:
             )
             return [_to_signal(r) for r in rows]
 
+    def set_opinion(self, signal_id: int, verdict: str, text: str) -> None:
+        with session_scope(self._engine) as session:
+            row = session.get(SignalRow, signal_id)
+            if row is not None:
+                row.opinion_verdict, row.opinion_text = verdict, text
+
+    def opinions_today(self) -> int:
+        day = self._clock().astimezone(NY).date()
+        with session_scope(self._engine) as session:
+            return len(list(session.scalars(
+                select(SignalRow.id).where(SignalRow.day == day, SignalRow.opinion_verdict.is_not(None))
+            )))
+
     def _apply(self, symbol: str, high: Decimal, low: Decimal, last: Decimal, ts: datetime) -> list[Signal]:
         with session_scope(self._engine) as session:
             rows = list(session.scalars(
@@ -199,10 +212,13 @@ class SignalStore:
         side: str | None = None,
         setup: str | None = None,
         last: int = 30,
+        verdict: str | None = None,
     ) -> SetupStats:
         """Stats over the last resolved signals that were entered."""
         query = select(SignalRow).where(SignalRow.r_multiple.is_not(None))
-        for column, value in ((SignalRow.style, style), (SignalRow.side, side), (SignalRow.setup, setup)):
+        filters = ((SignalRow.style, style), (SignalRow.side, side), (SignalRow.setup, setup),
+                   (SignalRow.opinion_verdict, verdict))
+        for column, value in filters:
             if value is not None:
                 query = query.where(column == value)
         query = query.order_by(SignalRow.resolved_at.desc(), SignalRow.id.desc()).limit(last)

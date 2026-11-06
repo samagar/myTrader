@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yaml"
 ENV_FILE = REPO_ROOT / ".env"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")  # the only hosts the server binds to or accepts
-SECRET_KEYS = ("alpaca_api_key", "alpaca_api_secret", "ntfy_topic")
+SECRET_KEYS = ("alpaca_api_key", "alpaca_api_secret", "ntfy_topic", "anthropic_api_key")
 EDITABLE_SECTIONS = ("goals", "risk", "alerts", "ai")  # the rest needs a restart, or is unsafe
 PUBLIC_SECTIONS = (*EDITABLE_SECTIONS, "market", "server", "robinhood")
 
@@ -37,6 +37,8 @@ class Signals(BaseModel):
     max_spread_pct: Decimal = Field(Decimal("0.3"), gt=0)
     allow_swing_into_earnings: bool = False
     paper_mode: bool = True
+    opinion_score: int = Field(80, ge=0, le=100)
+    opinion_daily_cap: int = Field(20, ge=0)
 
 
 class Alerts(BaseModel):
@@ -64,7 +66,9 @@ class AI(BaseModel):
     monthly_budget_usd: Decimal = Field(Decimal("20"), ge=0)
     warn_pct: int = 80
     pause_pct: int = 100
-    prices: dict[str, ModelPrice] = {}  # keyed by model ID; empty until an AI feature ships
+    prices: dict[str, ModelPrice] = {  # per million tokens, keyed by model ID
+        "claude-sonnet-5-5": ModelPrice(input_per_mtok=Decimal("2"), output_per_mtok=Decimal("10")),
+    }
 
     @model_validator(mode="after")
     def _warn_before_pause(self) -> "AI":
@@ -116,6 +120,7 @@ class Settings(BaseSettings):
 
     # secrets, from .env / environment
     alpaca_api_key: str = ""
+    anthropic_api_key: str = ""
     alpaca_api_secret: str = ""
     ntfy_topic: str = ""
 

@@ -35,6 +35,9 @@ from mytrader.portfolio.goals import GoalsView, compute_goals, from_rows
 from mytrader.portfolio.service import PortfolioService
 from mytrader.portfolio.stream import QuoteStream, Throttle
 from mytrader.portfolio.tables import DailyPnl
+from anthropic import AsyncAnthropic
+
+from mytrader.ai.opinion import SecondOpinion
 from mytrader.engine.bar_cache import BarCache
 from mytrader.engine.engine import SignalEngine
 from mytrader.engine.scanner import Scanner
@@ -120,6 +123,8 @@ class Container:
         self.throttle = Throttle(BROADCAST_EVERY, self._broadcast_prices)
         self.scheduler = Scheduler(self, clock)
         self.signals = SignalStore(engine, clock)
+        client = AsyncAnthropic(api_key=settings.anthropic_api_key) if settings.anthropic_api_key else None
+        self.opinion = SecondOpinion(client, self.ledger, self.signals, settings)
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None
         self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
@@ -176,7 +181,7 @@ class Container:
             return SignalEngine(
                 c.signals, c.scanner, c.portfolio, c.regime, c.status, iex.get_bars, daily_cache.get,
                 iex_cache.get, YahooFacts(clock=c.clock), alpaca, c.settings, c.engine, c.clock,
-                goals=c.goals_view, notify=c.monitor.signal,
+                goals=c.goals_view, notify=c.monitor.signal, opinion=c.opinion,
             )
 
         return cls(
@@ -223,6 +228,8 @@ class Container:
         await asyncio.gather(*background, return_exceptions=True)
         self.throttle.cancel()
         await self.stream.stop()
+        if self.signal_engine is not None:
+            await self.signal_engine.stop()
 
     # --- jobs -----------------------------------------------------------------------------
 

@@ -2,6 +2,7 @@
 
 One symbol's failure never stops a scan. No new signals while data is stale, Alpaca is down or
 equity is unknown, and a setup runs live only after passing its backtest gate."""
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
@@ -50,13 +51,15 @@ class SignalEngine:
         clock: Callable[[], datetime],
         goals: Callable[[], object] | None = None,
         notify: Callable[[Signal], Awaitable[None]] | None = None,
+        opinion=None,
     ) -> None:
         self._store, self._scanner, self._portfolio = store, scanner, portfolio
         self._regime, self._status = regime, status
         self._intraday, self._daily, self._history = intraday, daily, history
         self._facts, self._quotes, self._settings = facts, quotes, settings
         self._db, self._clock = db, clock
-        self._goals, self._notify = goals, notify
+        self._goals, self._notify, self._opinion = goals, notify, opinion
+        self._reviews: set[asyncio.Task] = set()
         Base.metadata.create_all(db, tables=[SetupStatsRow.__table__])
         self._curves: dict[str, dict[date, dict[int, int]]] = {}
         self._curves_day: date | None = None
@@ -143,6 +146,7 @@ class SignalEngine:
             if signal is not None:
                 self._open_symbols.add(symbol)
                 made.append(signal)
+                self._review(signal, ctx)
         return made
 
     async def scan(self, now: datetime) -> list[Signal]:
@@ -204,6 +208,23 @@ class SignalEngine:
 
     def _equity_after_close(self) -> Decimal | None:
         return self._portfolio.view().equity
+
+    def _review(self, signal: Signal, ctx) -> None:
+        """Ask for a second opinion beside the scan, so a slow answer can't delay it."""
+        if self._opinion is None or signal.score < self._settings.signals.opinion_score:
+            return
+        regime = self._regime.last
+        context = {"rvol": ctx.rvol, "atr": ctx.atr, "vwap": ctx.vwap,
+                   "regime": regime.label if regime else None}
+        task = asyncio.create_task(self._opinion.review(signal, context))
+        self._reviews.add(task)
+        task.add_done_callback(self._reviews.discard)
+
+    async def stop(self) -> None:
+        tasks = list(self._reviews)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     # --- lifecycle ------------------------------------------------------------------------
     def resolve_bars(self, bars: dict[str, list[Bar]]) -> None:
