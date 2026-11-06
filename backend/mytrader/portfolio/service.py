@@ -117,6 +117,18 @@ class _Baseline:
     carry: Decimal | None  # None until it has been read
 
 
+@dataclass(frozen=True)
+class _Live:
+    """What a tick needs to reprice the view. In memory only: close_day reads sync snapshots,
+    so after a restart ticks wait for the first sync."""
+
+    day: date
+    positions: list[Position]
+    quotes: dict[str, Quote]
+    baseline: _Baseline
+    account_time: datetime
+
+
 # --- market calendar ---------------------------------------------------------------------
 
 
@@ -263,6 +275,11 @@ def _baseline_to_json(
 # --- valuation ---------------------------------------------------------------------------
 
 
+def _newer_price(known: Quote | None, tick: Quote) -> Quote:
+    """The tick's price on the sync's prior close, which is the fresher of the two."""
+    return tick if known is None else replace(known, price=tick.price, ts=tick.ts)
+
+
 def _prior_close(lot: _Lot, quote: Quote | None) -> Decimal | None:
     return quote.prior_close if quote else lot.close
 
@@ -382,6 +399,39 @@ def _is_complete(move_complete: bool, basis: Basis, realized: Decimal) -> bool:
     return move_complete and basis != "approximate" and not (basis == "first_run" and realized)
 
 
+def _price(
+    positions: list[Position],
+    quotes: dict[str, Quote],
+    baseline: _Baseline,
+    realized: Decimal | None,
+    realized_at_lots: Decimal | None,
+    realized_failed: bool,
+    account_time: datetime,
+) -> tuple[dict[str, Any], Decimal | None, bool]:
+    """The view fields that move with price, then market_move and move_complete. A sync and a
+    tick both come through here, so the two cannot disagree."""
+    views = _position_views(positions, quotes, baseline.lots)
+    market_move, move_complete = _market_move(positions, views, baseline.lots, quotes)
+    known = (realized_at_lots, baseline.carry, market_move)
+    day_pnl = None if None in known else sum(known)
+    open_day_pnl = sum((p.day_pnl for p in views if p.day_pnl is not None), Decimal("0"))
+    fields = {
+        "day_pnl": day_pnl,
+        "day_pnl_pct": _day_pct(day_pnl, baseline.equity),
+        "realized_today": None if day_pnl is None else day_pnl - open_day_pnl,
+        "open_day_pnl": open_day_pnl,
+        "positions": views,
+        "as_of": max((q.ts for q in quotes.values()), default=account_time),
+        "unpriced_symbols": [p.symbol for p in views if p.price is None],
+        "day_pnl_complete": (
+            day_pnl is not None
+            and not realized_failed
+            and _is_complete(move_complete, baseline.basis, realized)
+        ),
+    }
+    return fields, market_move, move_complete
+
+
 def _first_run_lots(fetched: _Fetched) -> list[_Lot]:
     """Every position counts as held overnight, so the day shows normal day moves."""
     lots = []
@@ -447,6 +497,9 @@ class PortfolioService:
             tables=[t.__table__ for t in (DailyBaseline, HoldingsSnapshot, DailyPnl)],
         )
         self._state = self._load_state()
+        self._live: _Live | None = None
+        self._ticks: dict[str, Quote] = {}  # the newest streamed quote per symbol
+        self.last_sync_ok = False  # whether the last sync() read its sources
 
     def view(self) -> PortfolioView:
         """The last good numbers, with staleness worked out for the current time."""
@@ -479,6 +532,7 @@ class PortfolioService:
             started = self._clock()
             day = _trading_day(started)
             fetched = await self._fetch(day)
+            self.last_sync_ok = fetched is not None
             if fetched is None:
                 return self.view()
             # Quotes on a closed day have price == prior close, so recomputing would erase the
@@ -490,8 +544,47 @@ class PortfolioService:
             if is_session:
                 await self._fill_carry(day)
             if self._state is None or is_session:
-                self._apply(fetched, day, is_session)
+                # No await from here to the end of _apply, so no tick can slip in between.
+                self._apply(self._with_ticks(fetched, day), day, is_session)
             return self.view()
+
+    def apply_tick(self, quote: Quote) -> bool:
+        """Reprice the view from a streamed quote. True if the view changed.
+
+        Runs on the event loop, never in a thread. Moves as_of but not synced_at: only a sync
+        confirms holdings, and only a sync's numbers are saved.
+        """
+        newest = self._ticks.get(quote.symbol)
+        if (newest is not None and quote.ts <= newest.ts) or not _market_open(quote.ts):
+            return False
+        self._ticks[quote.symbol] = quote
+        live, state = self._live, self._state
+        if live is None or state is None or live.day != _trading_day(quote.ts):
+            return False
+        held = {p.symbol for p in live.positions} | {lot.symbol for lot in live.baseline.lots}
+        known = live.quotes.get(quote.symbol)
+        if quote.symbol not in held or (known is not None and quote.ts <= known.ts):
+            return False
+        quotes = {**live.quotes, quote.symbol: _newer_price(known, quote)}
+        view = state.view
+        fields, _, _ = _price(
+            live.positions, quotes, live.baseline, view.realized_broker, state.realized_at_lots,
+            view.realized_failed, live.account_time,
+        )
+        self._live = replace(live, quotes=quotes)
+        self._state = replace(state, view=replace(view, **fields))
+        return True
+
+    def _with_ticks(self, fetched: _Fetched, day: date) -> _Fetched:
+        """A sync's prices can be older than the stream's, so the newest wins for each symbol."""
+        self._ticks = {s: q for s, q in self._ticks.items() if _trading_day(q.ts) == day}
+        wanted = {p.symbol for p in fetched.positions} | self._prior_symbols(day)
+        quotes = dict(fetched.quotes)
+        for symbol, tick in self._ticks.items():
+            known = quotes.get(symbol)
+            if symbol in wanted and (known is None or tick.ts > known.ts):
+                quotes[symbol] = _newer_price(known, tick)
+        return replace(fetched, quotes=quotes)
 
     def close_day(self, day: date) -> None:
         """Record a trading day's result and closing lots from its last successful sync.
@@ -678,57 +771,44 @@ class PortfolioService:
         realized = fetched.realized if read else (last.view.realized_broker if last else None)
         with session_scope(self._engine) as session:
             baseline = self._baseline(session, day, fetched, is_session)
-            positions = _position_views(fetched.positions, fetched.quotes, baseline.lots)
-            market_move, move_complete = _market_move(
-                fetched.positions, positions, baseline.lots, fetched.quotes
+            prior_read = None if read else (last.read_lots if last else None)
+            # Holdings changed while realized P&L was down, so the old figure no longer fits.
+            matched = read or (
+                prior_read is not None and _holdings(prior_read) == _holdings(fetched.positions)
             )
-            prices = {p.symbol: p.price for p in positions}
+            realized_at_lots = realized if matched else None
+            realized_failed = not read or baseline.carry is None
+            account_time = max(a.as_of for a in fetched.accounts)
+            fields, market_move, move_complete = _price(
+                fetched.positions, fetched.quotes, baseline, realized, realized_at_lots,
+                realized_failed, account_time,
+            )
+            prices = {p.symbol: p.price for p in fields["positions"]}
             lots = [
                 _Lot(p.account_id, p.symbol, p.qty, p.avg_cost, prices[p.symbol])
                 for p in fetched.positions
             ]
-            read_lots = lots if read else (last.read_lots if last else None)
-            # Holdings changed while realized P&L was down, so the old figure no longer fits.
-            matched = read_lots is not None and _holdings(read_lots) == _holdings(lots)
-            realized_at_lots = realized if matched else None
-            known = (realized_at_lots, baseline.carry, market_move)
-            day_pnl = None if None in known else sum(known)
-            open_day_pnl = sum(
-                (p.day_pnl for p in positions if p.day_pnl is not None), Decimal("0")
-            )
-            realized_failed = not read or baseline.carry is None
+            read_lots = lots if read else prior_read
             synced_at = self._clock()
             view = PortfolioView(
                 equity=equity,
                 buying_power=buying_power,
-                day_pnl=day_pnl,
-                day_pnl_pct=_day_pct(day_pnl, baseline.equity),
-                realized_today=None if day_pnl is None else day_pnl - open_day_pnl,
-                open_day_pnl=open_day_pnl,
-                positions=positions,
-                as_of=max(
-                    (q.ts for q in fetched.quotes.values()),
-                    default=max(a.as_of for a in fetched.accounts),
-                ),
                 synced_at=synced_at,
                 is_stale=False,
                 trading_day=day,
                 baseline_equity=baseline.equity,
                 realized_broker=realized,
                 realized_failed=realized_failed,
-                unpriced_symbols=[p.symbol for p in positions if p.price is None],
-                day_pnl_complete=(
-                    day_pnl is not None
-                    and not realized_failed
-                    and _is_complete(move_complete, baseline.basis, realized)
-                ),
                 baseline_approximate=baseline.basis == "approximate",
+                **fields,
             )
             state = _State(view, lots, read_lots, realized_at_lots, market_move, move_complete)
             session.add(
                 HoldingsSnapshot(ts=synced_at, kind="sync", payload_json=_state_to_json(state))
             )
         self._state = state
+        if is_session:
+            self._live = _Live(day, fetched.positions, fetched.quotes, baseline, account_time)
 
     def _baseline(
         self, session: Session, day: date, fetched: _Fetched, is_session: bool

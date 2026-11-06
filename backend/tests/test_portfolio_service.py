@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 
@@ -1369,3 +1370,158 @@ async def test_storage_keeps_decimals_as_strings_and_utc_times(service, fake_por
         stored = json.loads(snapshot.payload_json)
         assert stored["view"]["equity"] == "100000"
         assert stored["view"]["positions"][0]["qty"] == "0.123456"
+
+
+# --- live ticks --------------------------------------------------------------------------
+
+
+LATER = THU_10AM_ET + timedelta(seconds=5)
+
+
+def tick(symbol="AAPL", price="110", ts=LATER, prior_close="100"):
+    return Quote(symbol, D(price), D(prior_close), ts)
+
+
+async def test_tick_reprices_and_advances_as_of_not_synced_at(service, clock):
+    synced = await service.sync()
+    clock.now = LATER
+    assert service.apply_tick(tick()) is True
+    view = service.view()
+    assert view.day_pnl == D("100")
+    assert by_symbol(view, "AAPL").price == D("110")
+    assert view.as_of == LATER
+    assert view.synced_at == synced.synced_at
+
+
+async def test_tick_matches_a_sync_at_the_same_price_after_a_partial_sale(
+    make_service, fake_portfolio, fake_quotes, clock
+):
+    """Same identity: carry, realized P&L and shares sold today all stay in the sum."""
+    service = make_service()
+    await service.sync()
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_portfolio.positions = [position(qty="4")]
+    fake_portfolio.realized[FRI] = D("120")
+    fake_quotes.quotes["AAPL"] = quote(price="108", prior_close="104", ts=FRI_10AM_ET)
+    await service.sync()
+
+    at = FRI_10AM_ET + timedelta(seconds=5)
+    clock.now = at
+    assert service.apply_tick(tick(price="112", ts=at, prior_close="999")) is True
+    ticked = service.view()
+
+    fake_quotes.quotes["AAPL"] = quote(price="112", prior_close="104", ts=at)
+    synced = await service.sync()
+    assert ticked.day_pnl is not None
+    assert replace(ticked, synced_at=None) == replace(synced, synced_at=None)
+
+
+async def test_tick_keeps_the_prior_close_the_sync_read(service, clock):
+    await service.sync()
+    service.apply_tick(tick(prior_close="50"))
+    assert service.view().day_pnl == D("100")
+
+
+async def test_older_tick_is_ignored(service, fake_quotes, clock):
+    fake_quotes.quotes["AAPL"] = quote(ts=LATER)
+    await service.sync()
+    assert service.apply_tick(tick(price="1", ts=THU_10AM_ET)) is False
+    assert by_symbol(service.view(), "AAPL").price == D("105")
+
+
+async def test_sync_cannot_overwrite_a_newer_tick(service, fake_quotes, clock):
+    await service.sync()
+    clock.now = LATER
+    service.apply_tick(tick())
+    view = await service.sync()  # the fake still returns 105 from before the tick
+    assert by_symbol(view, "AAPL").price == D("110")
+    assert view.as_of == LATER
+
+
+async def test_tick_during_a_sync_survives_it(engine, fake_portfolio, status, clock):
+    class TickMidFetch(FakeQuoteProvider):
+        service = None
+
+        async def get_quotes(self, symbols):
+            result = await super().get_quotes(symbols)
+            if self.service.view().synced_at is not None:
+                self.service.apply_tick(tick())
+            return result
+
+    quotes = TickMidFetch([quote()])
+    service = PortfolioService(engine, fake_portfolio, quotes, status, Settings(), clock=clock)
+    quotes.service = service
+    await service.sync()
+    view = await service.sync()
+    assert by_symbol(view, "AAPL").price == D("110")
+
+
+async def test_sync_newer_than_a_tick_wins(service, fake_quotes, clock):
+    await service.sync()
+    service.apply_tick(tick())
+    fake_quotes.quotes["AAPL"] = quote(price="120", ts=LATER + timedelta(seconds=1))
+    view = await service.sync()
+    assert by_symbol(view, "AAPL").price == D("120")
+
+
+async def test_tick_before_any_sync_does_nothing(service):
+    assert service.apply_tick(tick()) is False
+    assert service.view().equity is None
+
+
+async def test_tick_for_a_symbol_not_held_changes_nothing(service):
+    view = await service.sync()
+    assert service.apply_tick(tick("SPY", ts=LATER)) is False
+    assert service.view().as_of == view.as_of
+
+
+async def test_tick_outside_market_hours_is_ignored(service):
+    await service.sync()
+    after_close = datetime(2026, 11, 5, 21, 30, tzinfo=UTC)
+    assert service.apply_tick(tick(ts=after_close)) is False
+    assert by_symbol(service.view(), "AAPL").price == D("105")
+
+
+async def test_tick_cannot_reprice_an_earlier_days_view(service, clock):
+    await service.sync()
+    clock.now = FRI_10AM_ET
+    assert service.apply_tick(tick(ts=FRI_10AM_ET)) is False
+    assert by_symbol(service.view(), "AAPL").price == D("105")
+
+
+async def test_yesterdays_tick_is_not_merged_into_todays_sync(service, fake_quotes, clock):
+    await service.sync()
+    service.apply_tick(tick(ts=LATER))
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes["AAPL"] = quote(price="106", prior_close="110", ts=THU_10AM_ET)
+    view = await service.sync()
+    assert by_symbol(view, "AAPL").price == D("106")
+
+
+async def test_ticks_are_not_written_to_snapshots(service, engine):
+    await service.sync()
+    before = count(engine, HoldingsSnapshot)
+    service.apply_tick(tick())
+    assert count(engine, HoldingsSnapshot) == before
+
+
+async def test_close_uses_the_last_sync_not_a_tick(service, engine, clock):
+    await service.sync()
+    service.apply_tick(tick())
+    service.close_day(THU)
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).pnl == D("50")
+
+
+async def test_tick_needs_a_sync_after_a_restart(service, make_service):
+    await service.sync()
+    assert make_service().apply_tick(tick()) is False
+
+
+async def test_last_sync_ok_reports_each_sync(service, fake_portfolio):
+    await service.sync()
+    assert service.last_sync_ok is True
+    fake_portfolio.fail_with(ProviderError("down"))
+    await service.sync()
+    assert service.last_sync_ok is False
