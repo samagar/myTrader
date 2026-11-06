@@ -1,11 +1,16 @@
 """REST API. Replies go through to_json, so money is a string and unknown is null."""
-from typing import Any
+from datetime import date
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
+from sqlalchemy import select
 
 from mytrader.api.serialize import to_json
 from mytrader.config import SettingsRejected, public_settings
 from mytrader.container import Container
+from mytrader.db import session_scope
+from mytrader.portfolio.calendar import NY
+from mytrader.portfolio.tables import DailyBaseline
 
 router = APIRouter(prefix="/api")
 
@@ -38,6 +43,32 @@ async def status(request: Request) -> Any:
 async def ai_usage(request: Request) -> Any:
     ledger = _container(request).ledger
     return {**to_json(ledger.totals()), "can_spend": ledger.can_spend()}
+
+
+def _months_back(today: date, months: int) -> date:
+    index = today.year * 12 + today.month - 1 - months
+    year, month = divmod(index, 12)
+    month += 1
+    last = (date(year + (month == 12), month % 12 + 1, 1) - date(year, month, 1)).days
+    return date(year, month, min(today.day, last))
+
+
+@router.get("/equity-history")
+async def equity_history(
+    request: Request, range: Literal["1m", "3m", "ytd"] = Query("1m")
+) -> Any:
+    """Start-of-day account value per trading day. It includes deposits and withdrawals, so it
+    is the account's value, not a measure of performance."""
+    container = _container(request)
+    today = container.clock().astimezone(NY).date()
+    since = {"1m": _months_back(today, 1), "3m": _months_back(today, 3), "ytd": date(today.year, 1, 1)}[range]
+    with session_scope(container.engine) as session:
+        rows = session.execute(
+            select(DailyBaseline.day, DailyBaseline.equity)
+            .where(DailyBaseline.day >= since)
+            .order_by(DailyBaseline.day)
+        ).all()
+    return [{"day": day.isoformat(), "equity": str(equity)} for day, equity in rows]
 
 
 @router.get("/settings")

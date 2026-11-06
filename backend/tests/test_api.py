@@ -455,7 +455,7 @@ def test_demo_does_not_write_the_real_config(tmp_path, monkeypatch):
 
 GET_PATHS = [
     "/api/health", "/api/portfolio", "/api/goals", "/api/regime", "/api/status", "/api/ai/usage",
-    "/api/settings", "/docs", "/redoc", "/openapi.json",
+    "/api/settings", "/api/equity-history", "/docs", "/redoc", "/openapi.json",
 ]
 
 
@@ -587,3 +587,41 @@ async def test_a_bad_close_does_not_stop_the_broadcast(quick_hub, close_error):
     await quick_hub.broadcast({"type": "status"})
     assert fine.sent == [{"type": "status"}]
     assert quick_hub.clients == {fine}
+
+
+# --- equity history ------------------------------------------------------------------------
+
+
+def _seed_baselines(container, rows):
+    from mytrader.db import session_scope
+    from mytrader.portfolio.tables import DailyBaseline
+
+    with session_scope(container.engine) as s:
+        for day, equity in rows:
+            s.merge(DailyBaseline(day=day, equity=D(equity), positions_json="{}"))
+
+
+def test_equity_history_ranges(demo_client, container):
+    from datetime import date
+
+    _seed_baselines(container, [
+        (date(2026, 1, 5), "40000.50"), (date(2026, 8, 10), "45000"), (date(2026, 10, 20), "49000"),
+        (date(2026, 11, 2), "50000"),
+    ])
+    one = demo_client.get("/api/equity-history?range=1m").json()
+    assert [r["day"] for r in one if r["day"] < "2026-11-05"] == ["2026-10-20", "2026-11-02"]
+    assert all(isinstance(r["equity"], str) for r in one)
+    three = demo_client.get("/api/equity-history?range=3m").json()
+    assert "2026-08-10" in [r["day"] for r in three] and "2026-01-05" not in [r["day"] for r in three]
+    ytd = demo_client.get("/api/equity-history?range=ytd").json()
+    assert ytd[0] == {"day": "2026-01-05", "equity": "40000.50"}
+    assert [r["day"] for r in ytd] == sorted(r["day"] for r in ytd)
+
+
+def test_equity_history_defaults_to_one_month(demo_client):
+    assert demo_client.get("/api/equity-history").status_code == 200
+
+
+@pytest.mark.parametrize("value", ["1d", "5y", "", "YTD2"])
+def test_equity_history_rejects_bad_range(demo_client, value):
+    assert demo_client.get("/api/equity-history", params={"range": value}).status_code == 422
