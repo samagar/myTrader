@@ -79,3 +79,13 @@ def test_env_file_can_be_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ENV_FILE", env)
     assert load_settings(None).ntfy_topic == "from-env-file"
     assert load_settings(None, use_env_file=False).ntfy_topic == ""
+
+
+@pytest.mark.parametrize("ai", [
+    "monthly_budget_usd: -1", "warn_pct: 0", "pause_pct: 101", "pause_pct: 80",
+])
+def test_ai_bounds_apply_to_the_config_file(tmp_path, ai):
+    p = tmp_path / "c.yaml"
+    p.write_text(f"ai:\n  {ai}\n")
+    with pytest.raises(ValueError):
+        load_settings(p)

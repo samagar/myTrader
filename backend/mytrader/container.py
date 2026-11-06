@@ -204,17 +204,19 @@ class Container:
 
     async def _sync(self, then: Callable[[], None] | None = None) -> bool:
         if self.auth_paused:
+            self.monitor.sync_failed()
             await self.monitor.auth_expired()  # sends only if earlier delivery failed
             return False
+        ok = False
         try:
             async with self._job_lock:
                 await self.portfolio.sync()
-                ok = self.portfolio.last_sync_ok
-                if ok and then is not None:
+                if self.portfolio.last_sync_ok and then is not None:
                     then()
-        except Exception:
-            self.monitor.sync_failed()
-            raise
+                ok = self.portfolio.last_sync_ok
+        finally:  # not except: a job timeout arrives as CancelledError, which must carry on
+            if not ok:
+                self.monitor.sync_failed()
         await self._after_sync(ok)
         return ok
 
@@ -227,8 +229,6 @@ class Container:
             self.monitor.auth_ok()
         if ok:
             await self.monitor.evaluate(self.goals_view(), self._today())
-        else:
-            self.monitor.sync_failed()
         await self.publish("portfolio", "goals", "status")
 
     async def refresh_regime(self) -> None:

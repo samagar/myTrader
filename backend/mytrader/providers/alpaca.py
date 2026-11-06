@@ -282,6 +282,7 @@ class AlpacaProvider:
                 await self._sleep(next(delays))
 
         task = asyncio.create_task(supervise())
+        getter: asyncio.Future | None = None
         try:
             while True:
                 getter = asyncio.ensure_future(queue.get())
@@ -293,6 +294,8 @@ class AlpacaProvider:
                     task.result()
                     return
         finally:
+            if getter is not None:
+                getter.cancel()
             task.cancel()
             stream = state["stream"]
             if stream is not None:

@@ -1,18 +1,22 @@
+import asyncio
 import webbrowser
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal as D
 
 import pytest
 import yaml
-from fastapi.testclient import TestClient
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
 from mytrader import __main__ as entry
 from mytrader.api.app import create_app
-from mytrader.api.ws import origin_allowed
+from mytrader.api.ws import Hub, origin_allowed
 from mytrader.config import load_settings
 from mytrader.container import Container
 from mytrader.providers.base import AuthExpired
+from tests.conftest import LocalClient
 
 THU_10AM_ET = datetime(2026, 11, 5, 15, 0, tzinfo=timezone.utc)
 EVIL = {"origin": "https://evil.example"}
@@ -33,14 +37,14 @@ def container(config_path):
 
 @pytest.fixture
 def demo_client(container):
-    with TestClient(create_app(container.settings, container)) as client:
+    with LocalClient(create_app(container.settings, container)) as client:
         yield client
 
 
 @pytest.fixture
 def idle_client(container):
     """No lifespan, so nothing has synced."""
-    return TestClient(create_app(container.settings, container))
+    return LocalClient(create_app(container.settings, container))
 
 
 # --- from the brief ----------------------------------------------------------------------
@@ -162,7 +166,7 @@ def test_failed_write_keeps_file_and_memory(demo_client, container, config_path,
         raise OSError("disk full")
 
     monkeypatch.setattr(config.os, "replace", full_disk)
-    client = TestClient(demo_client.app, raise_server_exceptions=False)
+    client = LocalClient(demo_client.app, raise_server_exceptions=False)
     assert client.patch("/api/settings", json={"goals": {"daily_pct": "1.5"}}).status_code == 500
     assert config_path.read_text() == "goals:\n  daily_pct: 3\n"
     assert container.settings.goals.daily_pct == D("2")
@@ -170,6 +174,14 @@ def test_failed_write_keeps_file_and_memory(demo_client, container, config_path,
 
 
 @pytest.mark.parametrize("body", [
+    {"ai": {"monthly_budget_usd": "-1"}},
+    {"ai": {"warn_pct": 0}},
+    {"ai": {"warn_pct": -5}},
+    {"ai": {"warn_pct": 100}},
+    {"ai": {"pause_pct": 80}},
+    {"ai": {"pause_pct": 70}},
+    {"ai": {"pause_pct": 101}},
+    {"ai": {"warn_pct": 90, "pause_pct": 50}},
     {"goals": {"daily_pct": "0"}},
     {"goals": {"daily_pct": "abc"}},
     {"goals": {"daily_pct": None}},
@@ -186,6 +198,15 @@ def test_bad_patches_change_nothing(demo_client, config_path, container, body):
     assert demo_client.patch("/api/settings", json=body).status_code == 422
     assert not config_path.exists()
     assert container.settings.goals.daily_pct == D("2")
+
+
+@pytest.mark.parametrize("body", [
+    {"ai": {"monthly_budget_usd": "0"}},
+    {"ai": {"warn_pct": 1, "pause_pct": 2}},
+    {"ai": {"warn_pct": 99, "pause_pct": 100}},
+])
+def test_ai_values_at_the_bounds_pass(demo_client, body):
+    assert demo_client.patch("/api/settings", json=body).status_code == 200
 
 
 def test_one_bad_field_rejects_the_whole_patch(demo_client, container):
@@ -361,7 +382,7 @@ def test_closed_socket_leaves_the_hub(demo_client, container):
 
 
 def test_app_stops_cleanly(container):
-    with TestClient(create_app(container.settings, container)):
+    with LocalClient(create_app(container.settings, container)):
         pass
     assert container.stream.state == "stopped"
 
@@ -427,3 +448,142 @@ def test_demo_does_not_write_the_real_config(tmp_path, monkeypatch):
     container.update_settings({"goals": {"daily_pct": "1.5"}})
     assert not real.exists()
     assert container.settings.goals.daily_pct == D("1.5")
+
+
+# --- Host check: DNS rebinding -----------------------------------------------------------
+
+
+GET_PATHS = [
+    "/api/health", "/api/portfolio", "/api/goals", "/api/regime", "/api/status", "/api/ai/usage",
+    "/api/settings", "/docs", "/redoc", "/openapi.json",
+]
+
+
+@pytest.mark.parametrize("path", GET_PATHS)
+@pytest.mark.parametrize("host", ["evil.example:8000", "evil.example", "localhost.evil.example",
+                                  "127.0.0.1.evil.example", "sub.localhost"])
+def test_other_hosts_get_nothing(demo_client, path, host):
+    response = demo_client.get(path, headers={"host": host})
+    assert response.status_code == 400
+    assert "equity" not in response.text
+
+
+@pytest.mark.parametrize("path", GET_PATHS)
+@pytest.mark.parametrize("host", ["127.0.0.1:8000", "localhost:8000", "localhost", "127.0.0.1"])
+def test_local_hosts_pass(demo_client, path, host):
+    assert demo_client.get(path, headers={"host": host}).status_code == 200
+
+
+def test_ws_refuses_another_host(demo_client):
+    with pytest.raises((WebSocketDisconnect, WebSocketDenialResponse)):
+        with demo_client.websocket_connect("/ws", headers={"host": "evil.example:8000"}):
+            pass
+
+
+def test_write_refuses_another_host(demo_client, container):
+    body = {"goals": {"daily_pct": "9"}}
+    headers = {"host": "evil.example:8000"}
+    assert demo_client.patch("/api/settings", json=body, headers=headers).status_code == 400
+    assert container.settings.goals.daily_pct == D("2")
+
+
+@pytest.mark.parametrize("with_container", [True, False])
+def test_allowed_hosts_are_exact_with_no_wildcard(container, with_container):
+    app = create_app(container.settings, container if with_container else None)
+    found = [m for m in app.user_middleware if m.cls is TrustedHostMiddleware]
+    assert len(found) == 1
+    assert found[0].kwargs["allowed_hosts"] == ["127.0.0.1", "localhost"]
+    assert found[0].kwargs["www_redirect"] is False
+
+
+def test_host_check_is_on_without_a_container():
+    client = LocalClient(create_app(load_settings(None)))
+    assert client.get("/api/health", headers={"host": "evil.example"}).status_code == 400
+
+
+# --- account numbers ---------------------------------------------------------------------
+
+
+REAL_ACCOUNT = "5QR123451234"
+
+
+@pytest.fixture
+def long_account(container):
+    provider = container.portfolio_provider
+    provider.positions = [replace(p, account_id=REAL_ACCOUNT) for p in provider.positions]
+    return container
+
+
+def test_rest_masks_account_numbers(long_account, demo_client):
+    demo_client.portal.call(long_account.tick)
+    response = demo_client.get("/api/portfolio")
+    assert response.json()["positions"][0]["accounts"] == ["\u2022\u2022\u2022\u20221234"]
+    assert REAL_ACCOUNT not in response.text
+
+
+def test_ws_masks_account_numbers(long_account, demo_client):
+    demo_client.portal.call(long_account.tick)
+    with demo_client.websocket_connect("/ws") as ws:
+        first = ws.receive_json()
+    assert first["data"]["positions"][0]["accounts"] == ["\u2022\u2022\u2022\u20221234"]
+
+
+def test_service_keeps_the_full_number(long_account, demo_client):
+    demo_client.portal.call(long_account.tick)
+    assert long_account.portfolio.view().positions[0].accounts == [REAL_ACCOUNT]
+
+
+# --- dropped sockets ---------------------------------------------------------------------
+
+
+class FakeSocket:
+    def __init__(self, hang=False, error=None, close_error=None):
+        self.hang, self.error, self.close_error = hang, error, close_error
+        self.sent, self.closed = [], []
+
+    async def send_json(self, message):
+        if self.hang:
+            await asyncio.sleep(60)
+        if self.error:
+            raise self.error
+        self.sent.append(message)
+
+    async def close(self, code=1000):
+        self.closed.append(code)
+        if self.close_error == "hang":
+            await asyncio.sleep(60)
+        if self.close_error:
+            raise self.close_error
+
+
+@pytest.fixture
+def quick_hub(monkeypatch):
+    from mytrader.api import ws
+
+    monkeypatch.setattr(ws, "SEND_TIMEOUT", 0.01)
+    return Hub()
+
+
+async def test_send_timeout_closes_the_socket(quick_hub):
+    stuck, fine = FakeSocket(hang=True), FakeSocket()
+    quick_hub.clients = {stuck, fine}
+    await quick_hub.broadcast({"type": "status"})
+    assert stuck.closed != []
+    assert stuck not in quick_hub.clients
+    assert fine.sent == [{"type": "status"}] and fine.closed == []
+
+
+async def test_failed_send_closes_the_socket(quick_hub):
+    broken = FakeSocket(error=RuntimeError("gone"))
+    quick_hub.clients = {broken}
+    await quick_hub.broadcast({"type": "status"})
+    assert broken.closed != [] and quick_hub.clients == set()
+
+
+@pytest.mark.parametrize("close_error", [RuntimeError("already closed"), "hang"])
+async def test_a_bad_close_does_not_stop_the_broadcast(quick_hub, close_error):
+    stuck, fine = FakeSocket(hang=True, close_error=close_error), FakeSocket()
+    quick_hub.clients = {stuck, fine}
+    await quick_hub.broadcast({"type": "status"})
+    assert fine.sent == [{"type": "status"}]
+    assert quick_hub.clients == {fine}

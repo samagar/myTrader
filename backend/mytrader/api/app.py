@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from mytrader.api.ws import origin_allowed
 from mytrader.config import Settings
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from mytrader.container import Container
 
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+LOCAL_HOSTS = ["127.0.0.1", "localhost"]
 
 
 def create_app(settings: Settings, container: "Container | None" = None) -> FastAPI:
@@ -35,6 +37,11 @@ def create_app(settings: Settings, container: "Container | None" = None) -> Fast
         if request.method not in SAFE_METHODS and not origin_allowed(request.headers.get("origin")):
             return JSONResponse({"detail": "Requests from other sites are refused."}, status_code=403)
         return await call_next(request)
+
+    # DNS rebinding points a website's own name at 127.0.0.1, which makes its reads same-origin
+    # with no Origin header to check. The Host header still carries that name. Added last, so
+    # it runs first, and it covers /ws, /docs and /openapi.json too.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS, www_redirect=False)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

@@ -1,12 +1,21 @@
 """One JSON shape for every REST reply and WebSocket message.
 
 Decimals become plain strings, so money never passes through a float. None stays null: unknown
-is never sent as 0. Dates and timestamps are ISO 8601.
+is never sent as 0. Dates and timestamps are ISO 8601. Account numbers show their last four
+characters only: the service keeps them whole, and nothing that leaves the app needs more.
 """
 from dataclasses import fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
+
+
+def mask_account(account: str) -> str:
+    return f"\u2022\u2022\u2022\u2022{account[-4:]}"
+
+
+def _field(name: str, value: Any) -> Any:
+    return [mask_account(a) for a in value] if name == "accounts" else to_json(value)
 
 
 def to_json(value: Any) -> Any:
@@ -17,7 +26,7 @@ def to_json(value: Any) -> Any:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if is_dataclass(value):
-        return {f.name: to_json(getattr(value, f.name)) for f in fields(value)}
+        return {f.name: _field(f.name, getattr(value, f.name)) for f in fields(value)}
     if isinstance(value, dict):
         return {str(k): to_json(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

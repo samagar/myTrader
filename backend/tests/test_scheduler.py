@@ -428,6 +428,70 @@ async def test_sync_exception_also_breaks_the_alert_run(demo_container_at_goal, 
     assert sent_alerts == []
 
 
+async def test_hung_sync_breaks_the_alert_run(demo_container_at_goal, sent_alerts, clock,
+                                              monkeypatch):
+    c = demo_container_at_goal
+    await c.tick()
+    sync = c.portfolio.sync
+
+    async def hung():
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(scheduler_module, "JOB_TIMEOUT", 0.01)
+    monkeypatch.setattr(c.portfolio, "sync", hung)
+    await c.scheduler.run_due()
+    assert c.status_view()["jobs"]["sync"].error == "TimeoutError"
+    monkeypatch.setattr(c.portfolio, "sync", sync)
+    await c.tick()
+    assert sent_alerts == []
+    await c.stop()
+
+
+async def test_paused_sync_breaks_the_alert_run(demo_container_at_goal, sent_alerts):
+    c = demo_container_at_goal
+    await c.tick()
+    c.auth_paused = True
+    await c.tick()
+    c.auth_paused = False
+    await c.tick()
+    assert [a for a in sent_alerts if a.key == "goal-hit"] == []
+
+
+async def test_failed_close_step_breaks_the_alert_run(demo_container_at_goal, sent_alerts,
+                                                      monkeypatch):
+    c = demo_container_at_goal
+    await c.tick()
+
+    def broken(day):
+        raise RuntimeError("boom")
+
+    real = c.portfolio.close_day
+    monkeypatch.setattr(c.portfolio, "close_day", broken)
+    with pytest.raises(RuntimeError):
+        await c.close_session(THU)
+    monkeypatch.setattr(c.portfolio, "close_day", real)
+    await c.tick()
+    assert sent_alerts == []
+
+
+async def test_cancelling_a_sync_stays_a_cancellation(demo_container_at_goal, monkeypatch):
+    c = demo_container_at_goal
+    entered = asyncio.Event()
+
+    async def hung():
+        entered.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(c.portfolio, "sync", hung)
+    task = asyncio.create_task(c.tick())
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert task.cancelled()
+    assert not c._job_lock.locked()
+
+
 # --- goals -------------------------------------------------------------------------------
 
 

@@ -3,6 +3,7 @@
 Sign-in happens only in `python -m mytrader.robinhood_login`. Background sessions use the stored
 token and refresh it; whenever that is not enough they raise AuthExpired and never open a browser.
 Token values are never printed or logged, and exception text is not shown because it can carry them.
+The Keychain can stop to ask the user for permission, so async code reaches it through a thread.
 """
 import asyncio
 import contextlib
@@ -75,7 +76,7 @@ class KeychainTokenStorage:
         if not self.background:
             return None  # login always signs in afresh, so an old registration's token can't linger
         try:
-            raw = keyring.get_password(KEYRING_SERVICE, "tokens")
+            raw = await asyncio.to_thread(keyring.get_password, KEYRING_SERVICE, "tokens")
             if raw:
                 return OAuthToken.model_validate_json(raw)
         except Exception:  # its message could echo token material
@@ -83,14 +84,15 @@ class KeychainTokenStorage:
         raise AuthExpired(SIGN_IN_NEEDED)
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
-        keyring.set_password(KEYRING_SERVICE, "tokens", tokens.model_dump_json(exclude_none=True))
+        raw = tokens.model_dump_json(exclude_none=True)
+        await asyncio.to_thread(keyring.set_password, KEYRING_SERVICE, "tokens", raw)
         expires_at = "" if tokens.expires_in is None else str(time.time() + tokens.expires_in)
-        keyring.set_password(KEYRING_SERVICE, "token_expires_at", expires_at)
+        await asyncio.to_thread(keyring.set_password, KEYRING_SERVICE, "token_expires_at", expires_at)
         self.granted_scopes = tokens.scope.split() if tokens.scope else []
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         try:
-            raw = keyring.get_password(KEYRING_SERVICE, "client_info")
+            raw = await asyncio.to_thread(keyring.get_password, KEYRING_SERVICE, "client_info")
             info = OAuthClientInformationFull.model_validate_json(raw) if raw else None
             if info is not None and self._redirect in [str(u) for u in info.redirect_uris or []]:
                 return info
@@ -103,10 +105,12 @@ class KeychainTokenStorage:
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
         if self.background:
             raise AuthExpired(SIGN_IN_NEEDED)
-        keyring.set_password(KEYRING_SERVICE, "client_info", client_info.model_dump_json(exclude_none=True))
+        raw = client_info.model_dump_json(exclude_none=True)
+        await asyncio.to_thread(keyring.set_password, KEYRING_SERVICE, "client_info", raw)
 
     def token_expiry(self) -> float | None:
-        """Background only; login starts afresh and overwrites whatever is stored."""
+        """Background only; login starts afresh and overwrites whatever is stored. Blocking:
+        call it from async code with asyncio.to_thread, as with load and save_discovery."""
         if not self.background:
             return None
         try:
@@ -158,17 +162,18 @@ class _RestoringOAuth(OAuthClientProvider):
     async def _initialize(self) -> None:
         await super()._initialize()
         context, storage = self.context, self.context.storage
-        context.token_expiry_time = storage.token_expiry()
-        discovery = storage.load_discovery()
+        context.token_expiry_time = await asyncio.to_thread(storage.token_expiry)
+        discovery = await asyncio.to_thread(storage.load_discovery)
         if discovery:
             context.auth_server_url, context.oauth_metadata, context.protected_resource_metadata = discovery
 
     async def _handle_token_response(self, response: httpx2.Response) -> None:
         await super()._handle_token_response(response)
         context = self.context
-        context.storage.save_discovery(
-            Discovery(context.auth_server_url, context.oauth_metadata, context.protected_resource_metadata)
+        discovery = Discovery(
+            context.auth_server_url, context.oauth_metadata, context.protected_resource_metadata
         )
+        await asyncio.to_thread(context.storage.save_discovery, discovery)
 
 
 class _BackgroundOAuth(_RestoringOAuth):

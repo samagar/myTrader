@@ -6,7 +6,7 @@ from typing import Any, Literal
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -50,10 +50,16 @@ class ModelPrice(BaseModel):
 
 
 class AI(BaseModel):
-    monthly_budget_usd: Decimal = Decimal("20")
+    monthly_budget_usd: Decimal = Field(Decimal("20"), ge=0)
     warn_pct: int = 80
     pause_pct: int = 100
     prices: dict[str, ModelPrice] = {}  # keyed by model ID; empty until an AI feature ships
+
+    @model_validator(mode="after")
+    def _warn_before_pause(self) -> "AI":
+        if not 0 < self.warn_pct < self.pause_pct <= 100:
+            raise ValueError("need 0 < warn_pct < pause_pct <= 100")
+        return self
 
 
 class Market(BaseModel):

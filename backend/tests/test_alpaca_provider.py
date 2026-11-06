@@ -1,5 +1,6 @@
 """Alpaca provider tests. Synthetic data only; Alpaca is never called and no keys are read."""
 import asyncio
+import threading
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -349,3 +350,58 @@ async def test_backoff_resets_after_data_and_stop_called_on_close():
     assert sleeps[:4] == [1, 2, 1, 2]  # reset to 1 after the data-bearing run
     await it.aclose()
     assert stopped
+
+
+class IdleStream:
+    """Connects, then stays quiet until stopped."""
+
+    def __init__(self):
+        self.stopped = threading.Event()
+
+    def subscribe_trades(self, handler, *symbols):
+        pass
+
+    def run(self):
+        self.stopped.wait(5)
+
+    def stop(self):
+        self.stopped.set()
+
+
+async def _other_tasks():
+    for _ in range(20):
+        await asyncio.sleep(0.005)
+    return asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def test_cancelling_the_consumer_leaves_no_pending_task():
+    data = FakeData(snapshots={"SPY": _snap(512.34, 509.1)})
+    p = AlpacaProvider("k", "s", "sip", client=data, clock=lambda: NOW, stream_factory=IdleStream)
+
+    async def consume():
+        async for _ in p.stream_quotes(["SPY"]):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.02)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await _other_tasks() == set()
+
+
+async def test_many_stops_do_not_add_up():
+    data = FakeData(snapshots={"SPY": _snap(512.34, 509.1)})
+    p = AlpacaProvider("k", "s", "sip", client=data, clock=lambda: NOW, stream_factory=IdleStream)
+
+    async def consume():
+        async for _ in p.stream_quotes(["SPY"]):
+            pass
+
+    for _ in range(3):
+        task = asyncio.create_task(consume())
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert await _other_tasks() == set()

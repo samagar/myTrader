@@ -37,3 +37,23 @@ def test_nesting_and_scalars_pass_through():
 def test_a_float_is_refused():
     with pytest.raises(TypeError):
         to_json({"money": 1.5})
+
+
+@dataclass
+class Holding:
+    accounts: list[str]
+
+
+@pytest.mark.parametrize("account, shown", [
+    ("5QR123451234", "\u2022\u2022\u2022\u20221234"),
+    ("1234", "\u2022\u2022\u2022\u20221234"),
+    ("12", "\u2022\u2022\u2022\u202212"),
+])
+def test_accounts_show_the_last_four_characters(account, shown):
+    assert to_json(Holding([account])) == {"accounts": [shown]}
+
+
+def test_masking_leaves_the_object_alone():
+    holding = Holding(["5QR123451234"])
+    to_json([holding])
+    assert holding.accounts == ["5QR123451234"]

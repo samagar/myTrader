@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import threading
 import time
 from functools import partial
 from urllib.parse import parse_qs, urlparse
@@ -456,3 +457,68 @@ def test_login_success_names_scopes_not_tokens(monkeypatch, capsys):
     monkeypatch.setattr(robinhood_login, "sign_in", fine)
     assert robinhood_login.main() == 0
     assert "internal" in capsys.readouterr().out
+
+
+# --- the Keychain can stop to ask for permission, so it stays off the event loop --------
+
+
+class ThreadRecordingKeyring(FakeKeyring):
+    def __init__(self, items):
+        self.items = items
+        self.threads = []
+
+    def get_password(self, service, key):
+        self.threads.append(("get", key, threading.get_ident()))
+        return super().get_password(service, key)
+
+    def set_password(self, service, key, value):
+        self.threads.append(("set", key, threading.get_ident()))
+        super().set_password(service, key, value)
+
+
+@pytest.fixture
+def recording(keychain, monkeypatch):
+    fake = ThreadRecordingKeyring(keychain.items)
+    monkeypatch.setattr(ra, "keyring", fake)
+    return fake
+
+
+def on_loop(recording):
+    loop_thread = threading.get_ident()
+    return [(op, key) for op, key, thread in recording.threads if thread == loop_thread]
+
+
+async def test_token_refresh_never_touches_the_keychain_on_the_loop(keychain, recording):
+    store_client(keychain)
+    store_tokens(keychain, expires_at=time.time() - 10)
+    save_discovery(keychain)
+    auth, _ = background_auth()
+    assert (await fetch_with(auth, MockServer())).status_code == 200
+    seen = {(op, key) for op, key, _ in recording.threads}
+    assert {("get", "tokens"), ("get", "client_info"), ("get", "token_expires_at"),
+            ("get", "oauth_discovery"), ("set", "tokens")} <= seen
+    assert on_loop(recording) == []
+
+
+async def test_sign_in_never_touches_the_keychain_on_the_loop(recording):
+    assert (await signed_in_through(MockServer())).status_code == 200
+    seen = {(op, key) for op, key, _ in recording.threads}
+    assert {("set", "client_info"), ("set", "tokens"), ("set", "oauth_discovery")} <= seen
+    assert on_loop(recording) == []
+
+
+async def test_a_slow_keychain_does_not_block_the_loop(keychain, monkeypatch):
+    release = threading.Event()
+
+    class Prompting(FakeKeyring):
+        def get_password(self, service, key):
+            release.wait(5)
+            return None
+
+    monkeypatch.setattr(ra, "keyring", Prompting())
+    read = asyncio.create_task(ra.KeychainTokenStorage(REDIRECT, background=True).get_tokens())
+    await asyncio.sleep(0.01)  # returns only if the loop is free
+    assert not read.done()
+    release.set()
+    with pytest.raises(AuthExpired):
+        await read
