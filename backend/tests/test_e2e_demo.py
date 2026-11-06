@@ -30,6 +30,9 @@ def test_endpoints_agree_after_three_ticks(demo):
     status = demo.get("/api/status").json()
 
     assert Decimal(portfolio["equity"]) > 0
+    assert portfolio["day_pnl"] is not None
+    assert goals["today"]["actual_usd"] is not None
+    assert portfolio["day_pnl_complete"] is True
     assert portfolio["day_pnl"] == goals["today"]["actual_usd"]
     assert regime["vix"] is not None
     assert status["sources"]["robinhood"]["state"] == "live"

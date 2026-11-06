@@ -38,11 +38,11 @@ Then open http://localhost:5173. Ctrl-C stops both the backend (port 8000) and t
 
 ## Config
 
-Defaults live in code. To change them, copy `config.example.yaml` to `config.yaml` (git-ignored): goals, loss limit, alert limits, AI budget, data feed, server port and the Robinhood sign-in callback port. Goals can also be changed on the Settings tab. The server refuses to start unless `server.host` is `127.0.0.1` or `localhost`.
+Defaults live in code. To change them, copy `config.example.yaml` to `config.yaml` (git-ignored): goals, loss limit, alert limits, AI budget, data feed, server port and the Robinhood sign-in callback port. Don't change the server port if you start the app with `./run.sh`: the script and the dashboard's proxy expect 8000. Goals can also be changed on the Settings tab. The server refuses to start unless `server.host` is `127.0.0.1` or `localhost`.
 
 ## Read-only and your safeguards
 
-This app's code can call exactly four Robinhood tools: `get_accounts`, `get_portfolio`, `get_equity_positions` and `get_realized_pnl`. Anything else is refused before it is sent, and it has no order path (a test checks the source for one).
+This app's code can call exactly four Robinhood tools: `get_accounts`, `get_portfolio`, `get_equity_positions` and `get_realized_pnl`. That allow-list is the guarantee: any other tool is refused before it is sent. A test that scans the source for order calls is only a backstop.
 
 That is a promise about this code, not about the token. The Robinhood token is **not read-only at the server**: anything holding it could in principle do more than this app does. So:
 
