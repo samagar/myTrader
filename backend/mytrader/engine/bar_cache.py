@@ -13,7 +13,7 @@ import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ import pyarrow.parquet as pq
 
 from mytrader.config import REPO_ROOT
 from mytrader.models import Bar
+from mytrader.portfolio.calendar import xnys
 from mytrader.providers.alpaca import SIP_RECENT_CUTOFF
 from mytrader.providers.base import BarProvider
 
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 NY = ZoneInfo("America/New_York")
 CHUNK = 100  # symbols per provider request
 _SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,15}$")
+_TF_RE = re.compile(r"^(\d+)\s*(min|minute|h|hour|d|day|w|week|mo|month)s?$", re.IGNORECASE)
 _SAFE_TF = re.compile(r"^[A-Za-z0-9]{1,12}$")
 _SCHEMA = pa.schema([
     ("ts", pa.timestamp("us", tz="UTC")),
@@ -51,7 +53,7 @@ def _utc(ts: datetime) -> datetime:
 @dataclass
 class _Stored:
     bars: list[Bar]
-    cov_start: datetime  # the file holds every bar in [cov_start, cov_end)
+    cov_start: datetime  # the file holds every bar in [cov_start, cov_end]
     cov_end: datetime
 
 
@@ -64,16 +66,33 @@ class BarCache:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     # --- completed-data boundary -------------------------------------------------------
-    def _cutoff(self) -> datetime:
-        """Bars at or after this are not final. Before the close that is the start of today's
-        session day; always at least 16 minutes back from now."""
+    def _final_until(self, timeframe: str) -> datetime:
+        """The latest bar start (inclusive) whose bar is complete and past the 16 minute SIP lag.
+        Intraday: ts + bar length <= now - 16 min. Daily: the whole session, by the XNYS close
+        (so half days work), must be over by 16 minutes; every day of an unfinished session is
+        left out. Weeks and months add their length on top of the daily rule."""
         now = _utc(self._clock())
-        cutoff = now - SIP_RECENT_CUTOFF
-        now_ny = now.astimezone(NY)
-        if now_ny.time() < time(16, 0):
-            midnight = datetime.combine(now_ny.date(), time(0), tzinfo=NY).astimezone(timezone.utc)
-            cutoff = min(cutoff, midnight)
-        return cutoff
+        safe = now - SIP_RECENT_CUTOFF
+        m = _TF_RE.match(timeframe)
+        if not m:
+            return datetime.min.replace(tzinfo=timezone.utc)  # unknown timeframe: cache nothing
+        n, unit = int(m.group(1)), m.group(2).lower()
+        if unit in ("min", "minute"):
+            return safe - timedelta(minutes=n)
+        if unit in ("h", "hour"):
+            return safe - timedelta(hours=n)
+        day = now.astimezone(NY).date()
+        cal = xnys()
+        unfinished = cal.date_to_session(day.isoformat(), direction="next")
+        if unfinished.date() == day:
+            close = cal.session_close(unfinished).to_pydatetime()
+            if close + SIP_RECENT_CUTOFF <= now:
+                unfinished = cal.next_session(unfinished)
+        start = datetime.combine(unfinished.date(), time(0), tzinfo=NY).astimezone(timezone.utc)
+        final = start - timedelta(microseconds=1)
+        if unit in ("d", "day"):
+            return final - timedelta(days=n - 1) if n > 1 else final
+        return final - timedelta(days=(7 if unit in ("w", "week") else 31) * n)
 
     # --- files -------------------------------------------------------------------------
     def _path(self, symbol: str, timeframe: str) -> Path | None:
@@ -138,10 +157,12 @@ class BarCache:
     async def get(
         self, symbols: list[str], timeframe: str, start: datetime, end: datetime
     ) -> dict[str, list[Bar]]:
-        """Bars with start <= ts <= end per symbol; symbols with none are left out."""
+        """Bars with start <= ts <= end per symbol; symbols with none are left out.
+
+        A file's coverage is one closed range [cov_start, cov_end] holding every bar in it, and
+        it only grows by fetching a range that touches it, so it can't claim bars it lacks."""
         start, end = _utc(start), _utc(end)
-        cutoff = self._cutoff()
-        cacheable_end = min(end, cutoff)
+        final = self._final_until(timeframe)
         stored: dict[str, _Stored | None] = {}
         plan: dict[str, list[tuple[datetime, datetime]]] = {}
         for sym in dict.fromkeys(symbols):
@@ -152,6 +173,7 @@ class BarCache:
                 continue
             ranges = []
             if start < have.cov_start:
+                # through cov_start even if end is earlier, so the file stays contiguous
                 ranges.append((start, have.cov_start))
             if end > have.cov_end:
                 ranges.append((have.cov_end, end))
@@ -174,10 +196,10 @@ class BarCache:
         out: dict[str, list[Bar]] = {}
         for sym in dict.fromkeys(symbols):
             have = stored[sym]
-            merged: dict[datetime, Bar] = {b.ts: b for b in have.bars} if have else {}
             new = fetched.get(sym, {})
+            self._remember(sym, timeframe, have, new, plan[sym], final)
+            merged: dict[datetime, Bar] = {b.ts: b for b in have.bars} if have else {}
             merged.update(new)
-            self._remember(sym, timeframe, have, new, start, cacheable_end)
             rows = [merged[t] for t in sorted(merged) if start <= t <= end]
             if rows:
                 out[sym] = rows
@@ -185,21 +207,20 @@ class BarCache:
 
     def _remember(
         self, sym: str, timeframe: str, have: _Stored | None, new: dict[datetime, Bar],
-        start: datetime, cacheable_end: datetime,
+        ranges: list[tuple[datetime, datetime]], final: datetime,
     ) -> None:
-        """Write the completed part only. A symbol with nothing completed gets no new file."""
-        if cacheable_end <= start and have is None:
+        """Write completed bars (ts <= final) and widen coverage by the fetched ranges, clipped
+        to final. Each range touches the existing coverage, so the result stays contiguous."""
+        clipped = [(s, min(e, final)) for s, e in ranges if s <= final]
+        if not clipped:
             return
-        final = {t: b for t, b in new.items() if t < cacheable_end}
-        if have is None:
-            if not final:
-                return  # absence is the record
-            cov_start, cov_end, kept = start, cacheable_end, {}
-        else:
-            cov_start = min(have.cov_start, start)
-            cov_end = max(have.cov_end, cacheable_end)
-            if cov_start == have.cov_start and cov_end == have.cov_end and not final:
-                return
-            kept = {b.ts: b for b in have.bars}
-        kept.update(final)
+        cov_start = min([s for s, _ in clipped] + ([have.cov_start] if have else []))
+        cov_end = max([e for _, e in clipped] + ([have.cov_end] if have else []))
+        kept = {b.ts: b for b in have.bars} if have else {}
+        added = {t: b for t, b in new.items() if t <= final}
+        if have is None and not added:
+            return  # absence is the record
+        if have is not None and not added and (cov_start, cov_end) == (have.cov_start, have.cov_end):
+            return
+        kept.update(added)
         self._write(sym, timeframe, _Stored([kept[t] for t in sorted(kept)], cov_start, cov_end))

@@ -183,3 +183,68 @@ def test_default_root_is_under_repo_not_cwd():
     from mytrader.config import REPO_ROOT
 
     assert default_root() == REPO_ROOT / "data" / "bars"
+
+
+class FixedBars:
+    """Serves a fixed list of bars within [start, end]."""
+
+    def __init__(self, stamps):
+        self.stamps = stamps
+        self.calls = []
+
+    async def get_bars(self, symbols, timeframe, start, end):
+        self.calls.append((list(symbols), start, end))
+        return {s: [_bar(s, t) for t in self.stamps if start <= t <= end] for s in symbols}
+
+
+def _utc(*a):
+    return datetime(*a, tzinfo=timezone.utc)
+
+
+async def test_request_ending_before_cov_start_keeps_coverage_honest(cache, provider):
+    await cache.get(["AAPL"], "1Day", START, _utc(2026, 10, 5))  # file covers Oct 1 .. Oct 5
+    early = await cache.get(["AAPL"], "1Day", _utc(2026, 9, 1), _utc(2026, 9, 10, 5))
+    assert early["AAPL"][-1].ts == _utc(2026, 9, 10, 5)
+    n = len(provider.calls)
+    mid = await cache.get(["AAPL"], "1Day", _utc(2026, 9, 20), _utc(2026, 9, 22, 6))
+    assert [b.ts.day for b in mid["AAPL"]] == [20, 21, 22]  # not silently empty
+    assert len(provider.calls) == n  # the gap was fetched and stored, so this is a hit
+    stored = cache._read("AAPL", "1Day")
+    days = {b.ts for b in stored.bars}
+    assert all(
+        _utc(2026, 9, 1, 5) + timedelta(days=i) in days for i in range(0, 34)
+    )  # every day in the claimed range is really there
+
+
+@pytest.mark.parametrize("tf,now,stamps,expected_last", [
+    # 16:05 New York: the daily bar for today is not final until the close + 16 minutes
+    ("1Day", _utc(2026, 11, 5, 21, 5), [_utc(2026, 11, 4, 5), _utc(2026, 11, 5, 5)], _utc(2026, 11, 4, 5)),
+    # 16:05 NY: the 15:00 hourly bar ends at 16:00, past what SIP has (~15:49); 14:00 is final
+    ("1Hour", _utc(2026, 11, 5, 21, 5), [_utc(2026, 11, 5, 19), _utc(2026, 11, 5, 20)], _utc(2026, 11, 5, 19)),
+    # half day (Fri 2026-11-27 closes 13:00 NY): at 13:10 the session is not safe yet
+    ("1Day", _utc(2026, 11, 27, 18, 10), [_utc(2026, 11, 27, 5)], None),
+    # at 13:20 it is
+    ("1Day", _utc(2026, 11, 27, 18, 20), [_utc(2026, 11, 27, 5)], _utc(2026, 11, 27, 5)),
+])
+async def test_only_bars_whose_end_is_past_the_sip_lag_are_stored(tmp_path, tf, now, stamps, expected_last):
+    provider = FixedBars(stamps)
+    cache = BarCache(tmp_path, provider, clock=lambda: now)
+    out = await cache.get(["AAPL"], tf, _utc(2026, 11, 1), now)
+    assert [b.ts for b in out["AAPL"]] == stamps  # fresh data is still returned
+    stored = cache._read("AAPL", tf)
+    last = max((b.ts for b in stored.bars), default=None) if stored else None
+    assert last == expected_last
+    await cache.get(["AAPL"], tf, _utc(2026, 11, 1), now)
+    # an unfinished tail is fetched again; a finished one is a hit
+    assert len(provider.calls) == (1 if expected_last == stamps[-1] else 2)
+
+
+async def test_bar_exactly_at_end_is_returned_the_same_on_repeat(tmp_path):
+    stamps = [_utc(2026, 10, d, 5) for d in (1, 2, 3)]
+    provider = FixedBars(stamps)
+    cache = BarCache(tmp_path, provider, clock=lambda: NOW)
+    end = _utc(2026, 10, 3, 5)  # aligned to the last bar
+    first = await cache.get(["AAPL"], "1Day", START, end)
+    second = await cache.get(["AAPL"], "1Day", START, end)
+    assert first == second and first["AAPL"][-1].ts == end
+    assert len(provider.calls) == 1
