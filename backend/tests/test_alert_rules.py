@@ -1,3 +1,5 @@
+import getpass
+import sys
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
@@ -6,7 +8,7 @@ import pytest
 
 from mytrader.alerts.dispatcher import Alert, AlertDispatcher
 from mytrader.alerts.rules import AlertMonitor
-from mytrader.config import Settings
+from mytrader.config import REPO_ROOT, Settings
 from mytrader.portfolio.goals import compute_goals
 from mytrader.providers.robinhood_auth import LOGIN_COMMAND
 
@@ -161,7 +163,18 @@ async def test_auth_expiry_fires_critical_once(monitor, channel):
     await monitor.auth_expired()
     assert keys(channel) == ["robinhood-auth"]
     assert channel.sent[0].priority == "critical"
-    assert LOGIN_COMMAND in channel.sent[0].body
+
+
+async def test_auth_alert_leaves_out_the_path_username_and_command(monitor, channel):
+    """Alerts go to ntfy, a public service. The command stays in the local status and UI."""
+    await monitor.auth_expired()
+    alert = channel.sent[0]
+    assert alert.body == "Robinhood sign-in expired. Open the dashboard to reconnect."
+    text = f"{alert.title} {alert.body}"
+    for private in (LOGIN_COMMAND, str(REPO_ROOT), REPO_ROOT.parts[2], getpass.getuser(), sys.executable):
+        assert private not in text
+    for sign in ("/", "\\", "mytrader", "python", " -m "):
+        assert sign not in text
 
 
 async def test_new_expiry_after_recovery_beats_the_cooldown(monitor, channel):

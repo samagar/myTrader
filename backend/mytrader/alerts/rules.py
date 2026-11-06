@@ -10,11 +10,13 @@ from decimal import Decimal
 
 from mytrader.alerts.dispatcher import Alert, AlertDispatcher, Result
 from mytrader.portfolio.goals import GoalsView
-from mytrader.providers.robinhood_auth import SIGN_IN_NEEDED
 
 SYNCS_REQUIRED = 2
 DONE: tuple[Result, ...] = ("sent", "cooldown")  # anything else is tried again on the next sync
 CENT = Decimal("0.01")
+# Alerts leave the Mac through ntfy, so this names no path, username or command. The command is
+# in the local status and on the dashboard.
+AUTH_EXPIRED = "Robinhood sign-in expired. Open the dashboard to reconnect."
 
 
 def _pct(value: Decimal | None) -> str:
@@ -82,7 +84,7 @@ class AlertMonitor:
         if self._expiry_alerted:
             return
         alert = Alert(
-            "robinhood-auth", "Robinhood needs you to sign in", SIGN_IN_NEEDED, "critical",
+            "robinhood-auth", "Robinhood needs you to sign in", AUTH_EXPIRED, "critical",
             str(self._expiry),
         )
         self._expiry_alerted = await self._dispatcher.send(alert) in DONE

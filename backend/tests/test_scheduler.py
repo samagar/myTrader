@@ -333,7 +333,7 @@ def test_login_command_works_when_pasted_anywhere(tmp_path):
     assert "--forget" in done.stdout
 
 
-def test_status_and_alert_carry_the_same_command(container):
+def test_status_and_sign_in_error_carry_the_same_command(container):
     assert container.status_view()["reconnect_command"] == LOGIN_COMMAND
     assert LOGIN_COMMAND in SIGN_IN_NEEDED
 

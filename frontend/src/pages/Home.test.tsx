@@ -100,6 +100,13 @@ describe("Home equity", () => {
     expect(screen.getByText(/realized p&l couldn't be read/i)).toBeInTheDocument();
   });
 
+  test("the split uses the same name for the figure as Portfolio", () => {
+    render(<Home live={live()} />);
+    const pnl = screen.getByTestId("day-pnl-block");
+    expect(pnl).toHaveTextContent("+$238 closed trades, +$412 open");
+    expect(pnl).not.toHaveTextContent(/realized/i);
+  });
+
   test("unknown day P&L names a failed realized read as the cause", () => {
     render(<Home live={live({ portfolio: portfolio({ day_pnl: null, day_pnl_pct: null, realized_failed: true }) })} />);
     const pnl = screen.getByTestId("day-pnl-block");

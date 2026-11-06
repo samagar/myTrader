@@ -67,7 +67,7 @@ function Equity({ live }: { live: LiveState }) {
               <div className="lbl">
                 {p.realized_failed
                   ? "Realized P&L couldn't be read, so the split below is incomplete."
-                  : `${formatMoney(p.realized_today, { signed: true })} realized, ${formatMoney(p.open_day_pnl, { signed: true })} open`}
+                  : `${formatMoney(p.realized_today, { signed: true })} closed trades, ${formatMoney(p.open_day_pnl, { signed: true })} open`}
               </div>
             )}
             {p?.baseline_approximate && (
