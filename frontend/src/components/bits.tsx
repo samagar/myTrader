@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { sendJson } from "../api/client";
 import type { PortfolioView, StatusView } from "../api/types";
-import { formatEt } from "../lib/time";
+import { formatDay, formatEt, isNyToday } from "../lib/time";
 
 /** A visible label, so an estimate is never told apart by colour alone. */
 export function EstimateTag({ reasons }: { reasons: string[] }) {
@@ -92,13 +92,28 @@ export function robinhoodIssue(status: StatusView | null): "reauth" | "down" | n
   return rh?.state === "down" ? "down" : null;
 }
 
-/** When Robinhood is down, say when the numbers on screen were last read. */
+/** When the numbers on screen were last read, and whether Robinhood is down. */
 export function SyncNote({ status, syncedAt }: { status: StatusView | null; syncedAt: string | null }) {
-  if (robinhoodIssue(status) !== "down") return null;
   const when = formatEt(syncedAt ?? status?.sources.robinhood?.last_ok);
-  return (
-    <p className="note" role="status">
-      {when ? `Robinhood is down. Last synced ${when}.` : "Robinhood is down. It has not synced yet."}
-    </p>
-  );
+  if (robinhoodIssue(status) === "down") {
+    return (
+      <p className="note" role="status">
+        {when ? `Robinhood is down. Last synced ${when}.` : "Robinhood is down. It has not synced yet."}
+      </p>
+    );
+  }
+  return when ? <p className="lbl sync-note">{`Last synced ${when}.`}</p> : null;
+}
+
+export function MarketNote({ status }: { status: StatusView | null }) {
+  return status && !status.market_open ? <p className="lbl sync-note">Market closed.</p> : null;
+}
+
+/** "today", or the session the numbers belong to when that isn't today in New York. */
+export function dayWords(tradingDay: string | undefined): string {
+  return !tradingDay || isNyToday(tradingDay) ? "today" : `last session (${formatDay(tradingDay)})`;
+}
+
+export function sentence(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

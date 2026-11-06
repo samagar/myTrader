@@ -3,11 +3,23 @@ const clock = new Intl.DateTimeFormat("en-US", {
   hour: "numeric", minute: "2-digit", timeZone: "America/New_York",
 });
 
-/** "10:13 AM ET" from an ISO timestamp, or null when there is none. */
-export function formatEt(iso: string | null | undefined): string | null {
+const nyDate = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric", month: "2-digit", day: "2-digit", timeZone: "America/New_York",
+});
+
+/** Whether a YYYY-MM-DD date is the current date in New York. */
+export function isNyToday(day: string, now: Date = new Date()): boolean {
+  return day === nyDate.format(now);
+}
+
+/** "10:13 AM ET" from an ISO timestamp, "Nov 4, 10:13 AM ET" when that isn't today in New York,
+ * or null when there is none. */
+export function formatEt(iso: string | null | undefined, now: Date = new Date()): string | null {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : `${clock.format(d)} ET`;
+  if (Number.isNaN(d.getTime())) return null;
+  const day = nyDate.format(d);
+  return isNyToday(day, now) ? `${clock.format(d)} ET` : `${formatDay(day)}, ${clock.format(d)} ET`;
 }
 
 /** "Nov 4" from a YYYY-MM-DD date. No time zone is involved. */

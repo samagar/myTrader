@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { goal, goals, live, portfolio, stubFetch } from "../test-fixtures";
+import { goal, goals, live, portfolio, status, stubFetch } from "../test-fixtures";
 import { Home } from "./Home";
 
 const history = [
@@ -27,6 +27,20 @@ describe("Home goals", () => {
   test("goal hit shows lock-it-in message", () => {
     render(<Home live={live({ goals: goals({ goal_hit: true }) })} />);
     expect(screen.getByText("Goal hit, lock it in")).toBeInTheDocument();
+  });
+
+  test("callouts wait for alerts_allowed, so an estimate does not claim a hit", () => {
+    const g = goals({ goal_hit: true, loss_limit_hit: true, alerts_allowed: false, loss_limit_used_usd: "520" });
+    render(<Home live={live({ goals: g })} />);
+    expect(screen.queryByText("Goal hit, lock it in")).toBeNull();
+    expect(screen.queryByText(/loss limit reached/i)).toBeNull();
+    expect(screen.getByText(/loss limit: \$520\.00 of \$500\.00 used/i)).toBeInTheDocument();
+  });
+
+  test("both callouts show together when allowed", () => {
+    render(<Home live={live({ goals: goals({ goal_hit: true, loss_limit_hit: true }) })} />);
+    expect(screen.getByText("Goal hit, lock it in")).toBeInTheDocument();
+    expect(screen.getByText(/loss limit reached/i)).toBeInTheDocument();
   });
 
   test("loss limit reached is stated, with no push to trade", () => {
@@ -84,6 +98,63 @@ describe("Home equity", () => {
   test("failed realized read is said plainly", () => {
     render(<Home live={live({ portfolio: portfolio({ realized_failed: true, realized_today: null }) })} />);
     expect(screen.getByText(/realized p&l couldn't be read/i)).toBeInTheDocument();
+  });
+
+  test("unknown day P&L names a failed realized read as the cause", () => {
+    render(<Home live={live({ portfolio: portfolio({ day_pnl: null, day_pnl_pct: null, realized_failed: true }) })} />);
+    const pnl = screen.getByTestId("day-pnl-block");
+    expect(pnl).toHaveTextContent(/realized p&l couldn't be read/i);
+    expect(pnl).not.toHaveTextContent(/not enough data/i);
+  });
+
+  test("unknown day P&L otherwise says there is not enough data", () => {
+    render(<Home live={live({ portfolio: portfolio({ day_pnl: null, day_pnl_pct: null }) })} />);
+    const pnl = screen.getByTestId("day-pnl-block");
+    expect(pnl).toHaveTextContent(/not enough data/i);
+    expect(pnl).not.toHaveTextContent(/couldn't be read/i);
+  });
+
+  test("the day's label is today only on the New York date", () => {
+    render(<Home live={live()} />);
+    expect(screen.getByTestId("day-pnl-block")).toHaveTextContent(/\btoday\b/);
+    expect(screen.getByTestId("day-pnl-block")).not.toHaveTextContent(/last session/i);
+  });
+
+  test("another day's P&L is labelled as the last session", () => {
+    render(<Home live={live({ portfolio: portfolio({ trading_day: "2026-11-04" }) })} />);
+    const pnl = screen.getByTestId("day-pnl-block");
+    expect(pnl).toHaveTextContent("last session (Nov 4)");
+    expect(pnl).not.toHaveTextContent(/\btoday\b/i);
+  });
+
+  test("unknown P&L on another day is labelled the same way", () => {
+    render(<Home live={live({ portfolio: portfolio({ trading_day: "2026-11-04", day_pnl: null, day_pnl_pct: null }) })} />);
+    const pnl = screen.getByTestId("day-pnl-block");
+    expect(pnl).toHaveTextContent("Last session (Nov 4): —");
+    expect(pnl).not.toHaveTextContent(/\btoday\b/i);
+  });
+
+  test("market closed note follows status.market_open", () => {
+    const { unmount } = render(<Home live={live()} />);
+    expect(screen.queryByText(/market closed/i)).toBeNull();
+    unmount();
+    render(<Home live={live({ status: { ...status(), market_open: false } })} />);
+    expect(screen.getByText(/market closed/i)).toBeInTheDocument();
+  });
+
+  test("last synced shows under the headline with Robinhood live", () => {
+    render(<Home live={live()} />);
+    expect(screen.getByText("Last synced 10:13 AM ET.")).toBeInTheDocument();
+  });
+
+  test("last synced carries the date when it isn't today", () => {
+    render(<Home live={live({ portfolio: portfolio({ synced_at: "2026-11-03T15:13:00Z" }) })} />);
+    expect(screen.getByText("Last synced Nov 3, 10:13 AM ET.")).toBeInTheDocument();
+  });
+
+  test("last synced stays on reauth", () => {
+    render(<Home live={live({ status: status("reauth") })} />);
+    expect(screen.getByText("Last synced 10:13 AM ET.")).toBeInTheDocument();
   });
 
   test("unknown equity is a dash with a reason", () => {

@@ -90,6 +90,7 @@ h1, h2, h3 { font-family: var(--font-display); font-weight: 600; margin: 0; }
 .pnl { font-weight: 600; }
 .note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--raised); color: var(--soft); font-size: 13px; }
 .note.bad { border: 1px solid var(--down); }
+.sync-note { margin: 4px 0 0; }
 .problem { color: var(--down); font-size: 13px; }
 .callout { background: var(--raised); border-radius: 10px; padding: 12px; font-size: 13px; color: var(--soft); margin-top: 12px; }
 .callout h3 { margin-bottom: 8px; }

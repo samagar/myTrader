@@ -5,7 +5,7 @@ import { DayHeatmap } from "../components/DayHeatmap";
 import { EquityChart, type ChartData } from "../components/EquityChart";
 import { GoalCard } from "../components/GoalCard";
 import { RegimeBanner } from "../components/RegimeBanner";
-import { EstimateTag, SyncNote, pnlEstimateReasons } from "../components/bits";
+import { EstimateTag, MarketNote, SyncNote, dayWords, pnlEstimateReasons, sentence } from "../components/bits";
 import { DASH, formatMoney, formatPct, signOf } from "../lib/format";
 
 const RANGES = [
@@ -36,6 +36,7 @@ function Equity({ live }: { live: LiveState }) {
   const reasons = p && p.equity != null ? pnlEstimateReasons(p) : [];
   const sign = signOf(p?.day_pnl);
   const tone = sign === 1 ? "up" : sign === -1 ? "down" : "";
+  const day = dayWords(p?.trading_day);
   return (
     <section className="card" aria-labelledby="equity-h">
       <div className="row top">
@@ -49,12 +50,16 @@ function Equity({ live }: { live: LiveState }) {
                   {formatMoney(p.day_pnl, { signed: true, cents: true })}
                 </span>{" "}
                 <span className={tone}>({formatPct(p.day_pnl_pct, { signed: true })})</span>{" "}
-                <span className="lbl">today</span>
+                <span className="lbl">{day}</span>
               </div>
             ) : (
               <span className="lbl">
-                Today: {DASH}.{" "}
-                {p?.equity == null ? "Waiting for the first sync." : "Not enough data to work out today's P&L yet."}
+                {sentence(day)}: {DASH}.{" "}
+                {p?.equity == null
+                  ? "Waiting for the first sync."
+                  : p?.realized_failed
+                    ? "Realized P&L couldn't be read."
+                    : "Not enough data to work out day P&L yet."}
               </span>
             )}
             {reasons.length > 0 && p?.day_pnl != null && <div><EstimateTag reasons={reasons} /></div>}
@@ -70,6 +75,7 @@ function Equity({ live }: { live: LiveState }) {
             )}
           </div>
           <SyncNote status={live.status} syncedAt={p?.synced_at ?? null} />
+          <MarketNote status={live.status} />
         </div>
         <div className="seg" role="group" aria-label="Account value range">
           {RANGES.map((r) => (
@@ -98,6 +104,9 @@ function Goals({ live }: { live: LiveState }) {
   }
   const used = formatMoney(g.loss_limit_used_usd, { cents: true });
   const limit = formatMoney(g.loss_limit_usd, { cents: true });
+  // Only on a known, complete number in a live session. An estimate shows the plain line instead.
+  const lossHit = g.alerts_allowed && g.loss_limit_hit;
+  const goalHit = g.alerts_allowed && g.goal_hit;
   return (
     <section className="card goals" aria-labelledby="goals-h">
       <h2 className="h" id="goals-h">Goals</h2>
@@ -105,14 +114,14 @@ function Goals({ live }: { live: LiveState }) {
       <GoalCard goal={g.week} unknownReason="No finished days to count yet." />
       <GoalCard goal={g.month} unknownReason="No finished days to count yet." />
       <div className="callout" role="status">
-        {g.loss_limit_hit ? (
+        {lossHit ? (
           <strong className="down">Loss limit reached ({used} of {limit})</strong>
-        ) : g.goal_hit ? (
+        ) : goalHit ? (
           <strong className="up">Goal hit, lock it in</strong>
         ) : (
           <span>Loss limit: {used} of {limit} used.</span>
         )}
-        {g.loss_limit_hit && g.goal_hit && <div><strong className="up">Goal hit, lock it in</strong></div>}
+        {lossHit && goalHit && <div><strong className="up">Goal hit, lock it in</strong></div>}
       </div>
     </section>
   );

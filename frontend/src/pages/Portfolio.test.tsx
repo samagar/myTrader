@@ -34,6 +34,48 @@ describe("Portfolio stats", () => {
     expect(screen.getByText(/realized p&l couldn't be read/i)).toBeInTheDocument();
   });
 
+  test("last synced shows when Robinhood is live and on reauth", () => {
+    const { unmount } = render(<Portfolio live={live()} />);
+    expect(screen.getByText("Last synced 10:13 AM ET.")).toBeInTheDocument();
+    unmount();
+    const stale = portfolio({ synced_at: "2026-11-03T15:13:00Z" });
+    render(<Portfolio live={live({ portfolio: stale, status: status("reauth") })} />);
+    expect(screen.getByText("Last synced Nov 3, 10:13 AM ET.")).toBeInTheDocument();
+  });
+
+  test("no sync yet shows no last-synced line", () => {
+    render(<Portfolio live={live({ portfolio: null, status: { ...status(), sources: {} } })} />);
+    expect(screen.queryByText(/last synced/i)).toBeNull();
+  });
+
+  test("the day stat says Today only on the New York date", () => {
+    render(<Portfolio live={live()} />);
+    expect(screen.getByTestId("stat-today")).toHaveTextContent("Today");
+    expect(screen.getByTestId("stat-realized")).toHaveTextContent("Closed trades today");
+  });
+
+  test("another day's stats are labelled as the last session", () => {
+    render(<Portfolio live={live({ portfolio: portfolio({ trading_day: "2026-11-04" }) })} />);
+    expect(screen.getByTestId("stat-today")).toHaveTextContent("Last session (Nov 4)");
+    expect(screen.getByTestId("stat-today")).not.toHaveTextContent("Today");
+    expect(screen.getByTestId("stat-realized")).toHaveTextContent("Closed trades last session (Nov 4)");
+  });
+
+  test("market closed note follows status.market_open", () => {
+    const { unmount } = render(<Portfolio live={live()} />);
+    expect(screen.queryByText(/market closed/i)).toBeNull();
+    unmount();
+    render(<Portfolio live={live({ status: { ...status(), market_open: false } })} />);
+    expect(screen.getByText(/market closed/i)).toBeInTheDocument();
+  });
+
+  test("closed trades says it is not Robinhood's realized figure", () => {
+    render(<Portfolio live={live()} />);
+    const stat = screen.getByTestId("stat-realized");
+    expect(stat).not.toHaveTextContent(/realized today/i);
+    expect(stat).toHaveTextContent(/not Robinhood's realized figure/);
+  });
+
   test("last-synced time shows when Robinhood is down", () => {
     render(<Portfolio live={live({ status: status("down") })} />);
     expect(screen.getByText(/robinhood is down/i)).toHaveTextContent(/last synced 10:13 AM ET/i);

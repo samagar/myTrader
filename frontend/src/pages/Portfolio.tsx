@@ -1,6 +1,8 @@
 import type { LiveState } from "../api/types";
 import { HoldingsTable } from "../components/HoldingsTable";
-import { EstimateTag, ReconnectSteps, SyncNote, plural, pnlEstimateReasons, robinhoodIssue } from "../components/bits";
+import {
+  EstimateTag, MarketNote, ReconnectSteps, SyncNote, dayWords, plural, pnlEstimateReasons, robinhoodIssue, sentence,
+} from "../components/bits";
 import { DASH, formatMoney, formatPct, isNegative, minusWhole, signOf } from "../lib/format";
 
 const PDT_LINE = 25000;
@@ -25,11 +27,13 @@ export function Portfolio({ live }: { live: LiveState }) {
   const shorts = positions.filter((x) => isNegative(x.qty)).length;
   const reasons = p ? pnlEstimateReasons(p) : [];
   const issue = robinhoodIssue(status);
+  const day = dayWords(p?.trading_day);
   return (
     <main className="page" id="main">
       <h1>Portfolio</h1>
       <div className="stack">
         <SyncNote status={status} syncedAt={p?.synced_at ?? null} />
+        <MarketNote status={status} />
         {issue === "reauth" && status && (
           <section className="card" aria-labelledby="reauth-h">
             <h2 className="h" id="reauth-h">Reconnect Robinhood</h2>
@@ -41,7 +45,7 @@ export function Portfolio({ live }: { live: LiveState }) {
           <Stat id="stat-equity" label="Equity" value={formatMoney(p?.equity)} note={p?.equity == null ? "Waiting for the first sync" : undefined} />
           <Stat
             id="stat-today"
-            label="Today"
+            label={sentence(day)}
             value={formatMoney(p?.day_pnl, { signed: true, cents: true })}
             tone={toneOf(p?.day_pnl)}
             note={p?.day_pnl != null ? formatPct(p.day_pnl_pct, { signed: true }) : "Not enough data yet"}
@@ -56,12 +60,13 @@ export function Portfolio({ live }: { live: LiveState }) {
           />
           <Stat
             id="stat-realized"
-            label="Realized today"
+            label={`Closed trades ${day}`}
             value={p?.realized_failed ? DASH : formatMoney(p?.realized_today, { signed: true, cents: true })}
             tone={p?.realized_failed ? undefined : toneOf(p?.realized_today)}
+            note="The day's move on closed trades, not Robinhood's realized figure"
           />
         </section>
-        {p?.realized_failed && <p className="note">{"Realized P&L couldn't be read, so today's total may be off."}</p>}
+        {p?.realized_failed && <p className="note">{"Realized P&L couldn't be read, so the day's total may be off."}</p>}
         {reasons.length > 0 && p?.day_pnl != null && <EstimateTag reasons={reasons} />}
         {p?.baseline_approximate && (
           <p className="note">Numbers since the last close may cover more than one day.</p>
