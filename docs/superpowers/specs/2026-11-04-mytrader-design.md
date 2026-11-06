@@ -246,6 +246,7 @@ Everything else is scripted.
 ## 14. Security
 
 - No order placement code path exists.
+- The Robinhood token is not read-only at the server: it can reach order tools. Read-only is enforced by this app's tool allowlist. The user's safeguards are keeping the Agentic account at $0, turning on trade approvals, and knowing how to disconnect in the Robinhood app.
 - Secrets live in the macOS Keychain or a git-ignored `.env`. OAuth tokens are stored locally.
 - Backend binds to localhost only.
 
@@ -269,7 +270,7 @@ Each phase gets its own implementation plan.
 
 ## 17. Open items
 
-- Confirm a custom MCP client may connect to Robinhood's Trading MCP (Phase 1 spike). Terms read 2026-11-05: no stated limit, localhost clients named; live connection test pending. See docs/spikes/2026-phase-1-connections.md.
+- Confirm a custom MCP client may connect to Robinhood's Trading MCP (Phase 1 spike). Terms read 2026-11-05: no stated limit, localhost clients named. Live connection test passed. Caveat: for platforms it does not list, Robinhood's overview says "please contact support", and that has not been done. See docs/spikes/2026-phase-1-connections.md.
 - Confirm the Alpaca free plan serves SIP historical bars older than 15 minutes (Phase 1).
 - Confirm current Alpaca full-market (SIP) plan price before any upgrade. Alpaca's data page showed Algo Trader Plus at $99/mo on 2026-11-05.
 - Confirm whether Alpaca News and Finnhub free tiers cover the needed volume once running.

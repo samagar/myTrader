@@ -1,7 +1,6 @@
 # Phase 1 connection spike
 
-Date prepared: 2026-11-05. Status: scripts written, not yet run by the user.
-Everything below marked "Pending the user's run" needs the user's own Robinhood login or Alpaca keys.
+Date prepared: 2026-11-05. Status: Robinhood run complete (sections 2 to 5). Anything still marked "Pending the user's run" needs the user's own Alpaca keys.
 
 ## 1. Robinhood terms: limits on custom MCP clients
 
@@ -26,19 +25,37 @@ Conclusion for the Task 3 gate: no stated prohibition found, so Step 2 (live con
 
 ## 2. Custom client allowed (live test)
 
-Pending the user's run.
+Yes. Robinhood's OAuth accepted a dynamically registered custom client, and `get_accounts`, `get_portfolio`, `get_equity_positions` and `get_realized_pnl` all returned data across several accounts.
+
+The granted scope is `internal`, and the consent page includes trading. The server offers 87 tools to this token, including order tools. The token is therefore not read-only at the server: read-only is enforced only by this app's allowlist. See spec section 14.
 
 ## 3. Token lifetime
 
-Pending the user's run. The script prints `expires_in` and whether a refresh token was issued.
+`expires_in` is 477,648 seconds, about 5.5 days, and a refresh token is issued. Refreshing has not yet been exercised live. The `mcp` SDK keeps token expiry and the discovered token endpoint in memory only, so `backend/mytrader/providers/robinhood_auth.py` stores both in the Keychain; without that, a restarted app would never refresh.
 
 ## 4. Response shapes
 
-Pending the user's run. The script writes no fixtures. Raw responses stay in the git-ignored `data/spike/robinhood/` (never commit or paste them). Value-free shapes, timings, token lifetime and granted scope names go to `data/spike/robinhood/_shapes.json`, which is safe to share. Task 4 builds synthetic fixtures from those shapes.
+The script writes no fixtures. Raw responses stay in the git-ignored `data/spike/robinhood/` (never commit or paste them). `_shapes.json` holds value-free shapes, and `python -m spikes.field_names` prints the dotted field names with a value class and no values. The synthetic fixtures in `backend/tests/fixtures/robinhood/` use these names with invented values.
+
+Every tool returns `structured_content.data`, plus a `guide` string, and repeats the same JSON as text in `content`. Money and quantities are decimal strings.
+
+| Tool | Input | Fields used | Other fields |
+|---|---|---|---|
+| `get_accounts` | none | `accounts[].account_number` | `type`, `state`, `brokerage_account_type`, `nickname`, `deactivated`, `is_default`, `agentic_allowed`, `unsettled_funds` and others |
+| `get_portfolio` | `account_number` | `total_value`, `buying_power.buying_power` | `cash`, `equity_value`, `currency`, `options_value`, `crypto_value`, `pending_deposits` and others |
+| `get_equity_positions` | `account_number`, `cursor` | `positions[].symbol`, `quantity`, `average_buy_price`, `type` | `intraday_quantity`, `shares_available_for_sells`, `shares_held_for_*` |
+| `get_realized_pnl` | `account_number`, `start_date`, `end_date`, `span`, `timezone`, `asset_classes`, `display_currency` | `total_returns` | `total_rate_of_return`, `window`, `display_currency`, `data_points[]` (`start_time`, `end_time`, `number_of_trades`, `realized_gain`, `rate_of_realized_gain`) |
+
+Not confirmed by the live run, to check at the Task 12 live review:
+
+- **Pagination:** no response carried a next-page field, so its name is unknown. The provider treats any key mentioning a cursor or next page as one.
+- **Shorts:** every position seen had `type` `long` and a positive quantity. The provider treats `type` `short` or a negative quantity as short.
+- **Realized P&L by day:** the run passed only `account_number`, and `realized_gain` was null in every data point. The provider sends a one-day `start_date`/`end_date` as `YYYY-MM-DD` with `timezone` `America/New_York`, and reads `total_returns`.
+- **Price:** `get_equity_positions` returns no current price, so `Position.broker_price` is always `None`.
 
 ## 5. Rate limits and timing
 
-Pending the user's run. The script records per-call seconds only; rate limits will need deliberate repeat calls if timing looks tight.
+Tool calls took 0.26 to 0.98 seconds each across 13 calls, with no errors. `initialize` took about 298 seconds, which includes the human sign-in. No limit was hit, but rate limits were not tested deliberately. Each provider method makes one `get_accounts` call plus one sequential call per account (more if positions paginate).
 
 ## 6. Alpaca SIP history (free plan)
 

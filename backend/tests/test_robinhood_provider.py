@@ -13,7 +13,7 @@ from mytrader.providers.base import AuthExpired, PortfolioProvider, ProviderErro
 from mytrader.providers.robinhood_mcp import ALLOWED_TOOLS, RobinhoodMcpProvider, ToolNotAllowed
 
 FIXTURES = Path(__file__).parent / "fixtures" / "robinhood"
-A, B = "TESTACCT01", "90000002"
+A, B = "TESTACCT01", "TESTACCT02"
 
 
 def fixture(name):
