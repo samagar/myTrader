@@ -112,14 +112,17 @@ def _within_day(start: datetime, end: datetime, day: date) -> bool:
 
 def _realized_for_day(data: dict, day: date) -> Decimal:
     """One account's realized P&L. An ignored date argument would return a multi-day total, so
-    the total counts only if the returned windows prove it covers just this day."""
+    the total counts only if the returned windows prove it covers just this day. No windows and
+    no total is an account with nothing realized that day."""
     points = data["data_points"]
+    total = data["total_returns"]
     if not points:
-        raise ProviderError("Robinhood realized P&L has no windows to check")
+        if total is None or _decimal(total, "total_returns") == 0:
+            return Decimal("0")
+        raise ProviderError("Robinhood realized P&L has a total but no windows to check")
     for point in points:
         if not _within_day(_timestamp(point["start_time"]), _timestamp(point["end_time"]), day):
             raise ProviderError("Robinhood realized P&L is not for the requested day")
-    total = data["total_returns"]
     if total is not None:
         return _decimal(total, "total_returns")
     if any(point["number_of_trades"] != 0 for point in points):

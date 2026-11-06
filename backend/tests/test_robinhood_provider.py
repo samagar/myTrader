@@ -226,7 +226,7 @@ async def test_realized_pnl_null_total_with_no_trades_is_zero():
     assert await pnl_provider(None, [point(), point()]).get_realized_pnl(DAY) == Decimal("0")
 
 
-@pytest.mark.parametrize("points", [[point(trades=1)], [point(), point(trades=2)], [], [point(trades=None)]])
+@pytest.mark.parametrize("points", [[point(trades=1)], [point(), point(trades=2)], [point(trades=None)]])
 async def test_realized_pnl_null_total_otherwise_raises(points):
     with pytest.raises(ProviderError):
         await pnl_provider(None, points).get_realized_pnl(DAY)
@@ -259,9 +259,29 @@ async def test_realized_pnl_raises_when_a_window_leaves_the_day(start, end):
         await pnl_provider("1.50", points).get_realized_pnl(DAY)
 
 
-async def test_realized_pnl_with_no_windows_cannot_be_trusted():
+@pytest.mark.parametrize("total", [None, "0", "0.00", 0])
+async def test_realized_pnl_with_no_windows_and_no_total_is_zero(total):
+    assert await pnl_provider(total, []).get_realized_pnl(DAY) == Decimal("0")
+
+
+@pytest.mark.parametrize("total", ["1.50", "-0.01"])
+async def test_realized_pnl_with_no_windows_and_a_total_cannot_be_trusted(total):
     with pytest.raises(ProviderError):
-        await pnl_provider("1.50", []).get_realized_pnl(DAY)
+        await pnl_provider(total, []).get_realized_pnl(DAY)
+
+
+async def test_one_empty_account_does_not_lose_the_others():
+    async def call_tool(name, arguments=None):
+        if name == "get_accounts":
+            return result({"accounts": [{"account_number": A}, {"account_number": B}]})
+        empty = arguments["account_number"] == A
+        data = {"total_returns": None if empty else "2.25", "data_points": [] if empty else [point()]}
+        return result(data)
+
+    def result(data):
+        return CallToolResult(content=[], structured_content={"data": data}, is_error=False)
+
+    assert await provider_with(call_tool).get_realized_pnl(DAY) == Decimal("2.25")
 
 
 async def test_one_session_serves_a_whole_aggregate_call(provider_from_fixtures, session):

@@ -49,6 +49,7 @@ That is a promise about this code, not about the token. The Robinhood token is *
 - Keep the Robinhood Agentic account at $0.
 - Turn on trade approvals in the Robinhood app.
 - Know how to disconnect this app in the Robinhood app, and do that if the Mac is lost or shared.
+- If iCloud Desktop & Documents is on and this repo sits in one of those folders, `data/` and `.env` sync off the Mac, so keep the repo somewhere else.
 
 `.venv/bin/python -m mytrader.robinhood_login --forget` (from `backend/`) removes the stored tokens on this Mac only. It does not revoke anything at Robinhood; disconnect in the Robinhood app for that.
 
