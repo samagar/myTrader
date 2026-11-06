@@ -467,3 +467,10 @@ async def test_stream_does_not_subscribe_a_rejected_symbol():
         await asyncio.wait_for(stream.__anext__(), 1)
     await stream.aclose()
     assert subscribed == ["AAPL"]
+
+
+async def test_movers_combine_gainers_and_losers():
+    m = lambda s: SimpleNamespace(symbol=s)
+    screener = SimpleNamespace(get_market_movers=lambda req: SimpleNamespace(gainers=[m("UP")], losers=[m("DN")]))
+    provider = AlpacaProvider("k", "s", "sip", client=FakeData(), clock=lambda: NOW, screener=screener)
+    assert await provider.get_movers() == ["UP", "DN"]

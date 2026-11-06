@@ -11,7 +11,7 @@ from sqlalchemy import Engine, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from mytrader.backtest.stats import SetupStats, summarize
-from mytrader.db import session_scope
+from mytrader.db import Base, session_scope
 from mytrader.engine.indicators import NY
 from mytrader.engine.risk import SWING_SESSIONS, RiskPlan
 from mytrader.engine.score import Scored
@@ -108,6 +108,7 @@ class SignalStore:
     def __init__(self, engine: Engine, clock: Callable[[], datetime] | None = None) -> None:
         self._engine = engine
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        Base.metadata.create_all(engine, tables=[SignalRow.__table__])
 
     def add(self, symbol: str, trigger: Trigger, plan: RiskPlan, scored: Scored, paper: bool) -> Signal | None:
         """None if this symbol and setup already signalled today, so a restart can't duplicate."""

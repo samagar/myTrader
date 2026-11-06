@@ -79,6 +79,9 @@ class FatalProviderError(ProviderError):
     """Keys or plan rejected: retrying will not help."""
 
 
+MOVERS_TOP = 25
+
+
 class _BadRequest(ProviderError):
     """Alpaca refused the request itself: for a snapshot, a symbol format it doesn't accept."""
 
@@ -113,6 +116,7 @@ class AlpacaProvider:
         client: Any = None,
         clock: Callable[[], datetime] | None = None,
         stream_factory: Callable[[], Any] | None = None,
+        screener: Any = None,
         sleep: Callable[[float], Any] = asyncio.sleep,
     ) -> None:
         if history_feed not in ("sip", "iex"):
@@ -123,6 +127,7 @@ class AlpacaProvider:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._stream_factory = stream_factory
         self._sleep = sleep
+        self._screener = screener
         self._rejected: set[str] = set()  # symbols Alpaca refuses, such as Robinhood's "ABCD^"
 
     def __repr__(self) -> str:  # never expose keys
@@ -156,6 +161,15 @@ class AlpacaProvider:
                 continue
             out[sym] = Quote(sym, _dec(trade.price), prior, _utc(trade.timestamp))
         return out
+
+    async def get_movers(self) -> list[str]:
+        """Today's biggest gainers and losers from the data screener."""
+        from alpaca.data.historical.screener import ScreenerClient
+        from alpaca.data.requests import MarketMoversRequest
+
+        client = self._screener or ScreenerClient(self._key, self._secret)
+        movers = await self._call(client.get_market_movers, MarketMoversRequest(top=MOVERS_TOP))
+        return [m.symbol for m in [*movers.gainers, *movers.losers]]
 
     async def _snapshots(self, symbols: list[str]) -> dict[str, Any]:
         """One bad symbol fails a whole request, so halve a refused batch until it's isolated."""

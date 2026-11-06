@@ -858,3 +858,77 @@ async def test_run_loop_outlives_a_failing_pass(scheduler, monkeypatch):
         await asyncio.sleep(0)
     task.cancel()
     assert len(passes) >= 3
+
+
+async def test_scan_runs_once_a_minute_after_second_5_and_never_stacks():
+    started, gate = [], asyncio.Event()
+
+    class Jobs:
+        async def tick(self):
+            return True
+
+        async def refresh_regime(self):
+            pass
+
+        async def follow_holdings(self):
+            pass
+
+        async def movers(self):
+            pass
+
+        async def publish(self, *kinds):
+            pass
+
+        async def scan(self):
+            started.append(1)
+            await gate.wait()
+
+    now = datetime(2026, 11, 5, 15, 0, 6, tzinfo=timezone.utc)
+    s = scheduler_module.Scheduler(Jobs(), lambda: now)
+    await s.run_due()
+    await asyncio.sleep(0)
+    await s.run_due()
+    await asyncio.sleep(0)
+    assert len(started) == 1
+    gate.set()
+    await s.cancel_tasks()
+
+
+async def test_no_scan_in_the_first_5_seconds_of_a_minute():
+    calls = []
+
+    class Jobs:
+        async def tick(self):
+            return True
+
+        async def refresh_regime(self):
+            pass
+
+        async def follow_holdings(self):
+            pass
+
+        async def movers(self):
+            pass
+
+        async def publish(self, *kinds):
+            pass
+
+        async def scan(self):
+            calls.append(1)
+
+    now = datetime(2026, 11, 5, 15, 0, 2, tzinfo=timezone.utc)
+    s = scheduler_module.Scheduler(Jobs(), lambda: now)
+    await s.run_due()
+    await asyncio.sleep(0)
+    assert calls == []
+    await s.cancel_tasks()
+
+
+def test_premarket_window_and_nightly_times():
+    et = lambda h, m: datetime(2026, 11, 5, 5, 0, tzinfo=timezone.utc) + timedelta(hours=h, minutes=m)
+    assert scheduler_module.in_premarket(et(7, 0)) and scheduler_module.in_premarket(et(9, 29))
+    assert not scheduler_module.in_premarket(et(6, 59)) and not scheduler_module.in_premarket(et(9, 30))
+    assert not scheduler_module.in_premarket(datetime(2026, 11, 7, 13, 0, tzinfo=timezone.utc))  # Saturday
+    assert scheduler_module.nightly_due(et(20, 0)) == date(2026, 11, 5)
+    assert scheduler_module.nightly_due(et(19, 59)) is None
+    assert scheduler_module.nightly_due(datetime(2026, 11, 8, 1, 0, tzinfo=timezone.utc)) is None  # Sat night

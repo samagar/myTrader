@@ -35,6 +35,12 @@ from mytrader.portfolio.goals import GoalsView, compute_goals, from_rows
 from mytrader.portfolio.service import PortfolioService
 from mytrader.portfolio.stream import QuoteStream, Throttle
 from mytrader.portfolio.tables import DailyPnl
+from mytrader.engine.bar_cache import BarCache
+from mytrader.engine.engine import SignalEngine
+from mytrader.engine.scanner import Scanner
+from mytrader.engine.signals import SignalStore
+from mytrader.engine.universe import Universe
+from mytrader.providers.yahoo_facts import YahooFacts
 from mytrader.providers.alpaca import AlpacaProvider
 from mytrader.providers.demo import DemoMarket, demo_accounts, demo_positions
 from mytrader.providers.fake import FakePortfolioProvider
@@ -90,6 +96,8 @@ class Container:
         clock: Callable[[], datetime],
         config_path: Path,
         demo: bool = False,
+        scanner: Callable[["Container"], Scanner] | None = None,
+        signal_engine: Callable[["Container"], SignalEngine] | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
@@ -111,6 +119,9 @@ class Container:
         self.stream = QuoteStream(quote_provider, self.on_quote, self.status)
         self.throttle = Throttle(BROADCAST_EVERY, self._broadcast_prices)
         self.scheduler = Scheduler(self, clock)
+        self.signals = SignalStore(engine, clock)
+        self.scanner = scanner(self) if scanner else None
+        self.signal_engine = signal_engine(self) if signal_engine else None
         self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
         self._job_lock = asyncio.Lock()  # sync and close_day must never overlap
         self._runner: asyncio.Task | None = None
@@ -151,7 +162,22 @@ class Container:
         alpaca = AlpacaProvider(
             settings.alpaca_api_key, settings.alpaca_api_secret, settings.market.history_feed
         )
+        # Live scanning stays on one feed, so relative volume compares like with like.
+        iex = AlpacaProvider(settings.alpaca_api_key, settings.alpaca_api_secret, "iex")
+        daily_cache = BarCache(config.REPO_ROOT / "data" / "bars", alpaca)
+        iex_cache = BarCache(config.REPO_ROOT / "data" / "bars_iex", iex)
         port = settings.robinhood.callback_port
+
+        def make_scanner(c: "Container") -> Scanner:
+            universe = Universe(c.engine)
+            return Scanner(universe.load, alpaca, c.held_symbols, alpaca.get_movers)
+
+        def make_engine_(c: "Container") -> SignalEngine:
+            return SignalEngine(
+                c.signals, c.scanner, c.portfolio, c.regime, c.status, iex.get_bars, daily_cache.get,
+                iex_cache.get, YahooFacts(clock=c.clock), alpaca, c.settings, c.engine, c.clock,
+            )
+
         return cls(
             settings,
             make_engine(database_url(settings.database_url)),
@@ -162,6 +188,8 @@ class Container:
             [DesktopChannel(), NtfyChannel(settings.ntfy_topic)],
             clock=utc_now,
             config_path=config_path or config.DEFAULT_CONFIG_PATH,
+            scanner=make_scanner,
+            signal_engine=make_engine_,
         )
 
     def _seed_demo_history(self) -> None:
@@ -239,8 +267,33 @@ class Container:
         await self.regime.refresh()
         await self.publish("regime", "status")
 
+    def held_symbols(self) -> list[str]:
+        return [p.symbol for p in self.portfolio.view().positions]
+
     async def follow_holdings(self) -> None:
-        await self.stream.ensure([p.symbol for p in self.portfolio.view().positions])
+        extra = self.scanner.live_set() if self.scanner else []
+        await self.stream.ensure([*self.held_symbols(), *extra])
+
+    async def scan(self) -> None:
+        if self.signal_engine is not None:
+            await self.signal_engine.scan(self.clock())
+            await self.publish("signals")
+
+    async def movers(self) -> None:
+        if self.scanner is not None:
+            await self.scanner.movers()
+
+    async def premarket(self) -> None:
+        if self.scanner is not None:
+            await self.scanner.premarket()
+
+    async def nightly(self) -> None:
+        """Swing signals on today's completed bars, and tomorrow's watch list."""
+        if self.signal_engine is not None:
+            members = Universe(self.engine).load()
+            made = await self.signal_engine.scan_swing([m.symbol for m in members], self.clock())
+            self.scanner.watch([s.symbol for s in made])
+            await self.publish("signals")
 
     async def stop_stream(self) -> None:
         await self.stream.stop()
@@ -268,7 +321,10 @@ class Container:
     # --- live updates ---------------------------------------------------------------------
 
     def on_quote(self, quote: Quote) -> None:
-        if self.portfolio.apply_tick(quote):
+        changed = self.portfolio.apply_tick(quote)
+        if self.signal_engine is not None and self.signal_engine.on_tick(quote):
+            changed = True
+        if changed:
             self.throttle.trigger()
 
     async def _broadcast_prices(self) -> None:
