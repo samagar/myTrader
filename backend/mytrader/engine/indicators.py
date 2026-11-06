@@ -102,8 +102,8 @@ def opening_range(bars: list[Bar], minutes: int = 15) -> tuple[Decimal, Decimal]
     """(high, low) of the first `minutes` minutes after the XNYS open of the latest bar's session.
 
     The open comes from the exchange calendar, so half days and DST are right. A missing
-    minute is tolerated, but the window only counts as complete once a bar reaches its last
-    minute; otherwise (or on a closed day) None."""
+    minute is tolerated, but the window only counts as complete once a bar lands within 2 minutes
+    of the open and another reaches its last minute; otherwise (or on a closed day) None."""
     if minutes <= 0 or not bars:
         return None
     day = max(b.ts for b in bars).astimezone(NY).date().isoformat()
@@ -112,7 +112,12 @@ def opening_range(bars: list[Bar], minutes: int = 15) -> tuple[Decimal, Decimal]
     start = xnys().session_open(day).to_pydatetime()
     end = start + timedelta(minutes=minutes)
     window = [b for b in bars if start <= b.ts < end]
-    if not window or max(b.ts for b in window) < end - timedelta(minutes=1):
+    if not window:
+        return None
+    # both ends must be near the edges, else the range would silently cover a partial window
+    if min(b.ts for b in window) > start + timedelta(minutes=2):
+        return None
+    if max(b.ts for b in window) < end - timedelta(minutes=1):
         return None
     return max(b.high for b in window), min(b.low for b in window)
 

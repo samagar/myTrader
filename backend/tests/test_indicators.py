@@ -186,3 +186,13 @@ def test_prior_day_levels_takes_the_latest_daily_bar():
 
 def test_prior_day_levels_empty_is_none():
     assert prior_day_levels([]) is None
+
+
+def test_opening_range_none_when_the_first_bars_are_missing():
+    assert opening_range(bars_for_minutes(15, skip=(0, 1, 2))) is None
+    assert opening_range(bars_for_minutes(15)[14:]) is None  # a lone 9:44 bar
+
+
+def test_opening_range_tolerates_a_missing_first_bar():
+    assert opening_range(bars_for_minutes(15, skip=(0,))) == (D("101"), D("99"))
+    assert opening_range(bars_for_minutes(15, skip=(0, 1))) == (D("101"), D("99"))
