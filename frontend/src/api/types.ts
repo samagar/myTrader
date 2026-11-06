@@ -115,6 +115,6 @@ export interface LiveState {
   goals: GoalsView | null;
   regime: Regime | null;
   status: StatusView | null;
-  /** True only while the socket is open. Numbers held while false are the last ones seen. */
+  /** True from the first valid message on a socket until it closes. Numbers held while false are the last ones seen. */
   connected: boolean;
 }

@@ -46,9 +46,22 @@ describe("useLiveState", () => {
     expect(MockSocket.instances[0].url).toBe(`ws://${window.location.host}/ws`);
     expect(result.current.connected).toBe(false);
     act(() => MockSocket.instances[0].open());
+    expect(result.current.connected).toBe(false); // open alone proves nothing about the numbers
     act(() => MockSocket.instances[0].message({ type: "portfolio", data: portfolio }));
     expect(result.current.connected).toBe(true);
     expect(result.current.portfolio?.equity).toBe("50650");
+  });
+
+  test("a reconnected socket is not live until it delivers a message", async () => {
+    const { result } = renderHook(() => useLiveState());
+    act(() => MockSocket.instances[0].open());
+    act(() => MockSocket.instances[0].message({ type: "portfolio", data: portfolio }));
+    act(() => MockSocket.instances[0].serverClose());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    act(() => MockSocket.instances[1].open());
+    expect(result.current.connected).toBe(false);
+    act(() => MockSocket.instances[1].message({ type: "status", data: {} }));
+    expect(result.current.connected).toBe(true);
   });
 
   test("ignores malformed and unknown messages", () => {
@@ -57,6 +70,8 @@ describe("useLiveState", () => {
     act(() => MockSocket.instances[0].onmessage?.({ data: "not json" }));
     act(() => MockSocket.instances[0].message({ type: "mystery", data: 1 }));
     expect(result.current.portfolio).toBeNull();
+    expect(result.current.connected).toBe(false);
+    act(() => MockSocket.instances[0].message({ type: "goals", data: {} }));
     expect(result.current.connected).toBe(true);
   });
 
@@ -82,6 +97,7 @@ describe("useLiveState", () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
     expect(MockSocket.instances).toHaveLength(3);
     act(() => MockSocket.instances[2].open());
+    act(() => MockSocket.instances[2].message({ type: "status", data: {} }));
     act(() => MockSocket.instances[2].serverClose());
     await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
     expect(MockSocket.instances).toHaveLength(4); // back to one second

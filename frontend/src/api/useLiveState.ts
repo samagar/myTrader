@@ -23,8 +23,9 @@ function parse(raw: unknown): LiveMessage | null {
 
 /**
  * The full state arrives on connect, then updates as they happen. When the socket drops the
- * last data stays, but `connected` goes false at once so the page never passes it off as live.
- * Reconnects wait 1s, then double up to 30s; a socket that opened resets the wait.
+ * last data stays, but `connected` goes false at once, and stays false after a reconnect until the first valid
+ * message arrives, so the page never passes old numbers off as live.
+ * Reconnects wait 1s, then double up to 30s; a socket that delivered a message resets the wait.
  */
 export function useLiveState(): LiveState {
   const [state, setState] = useState<LiveState>(EMPTY);
@@ -38,15 +39,14 @@ export function useLiveState(): LiveState {
     const connect = () => {
       const ws = new WebSocket(socketUrl());
       socket = ws;
-      ws.onopen = () => {
-        if (socket !== ws) return;
-        delay = FIRST_DELAY_MS;
-        setState((s) => ({ ...s, connected: true }));
-      };
+      // An open socket has not yet sent anything, so the numbers held from before are still old.
+      // The page counts as live from the first valid message, which is when they are replaced.
       ws.onmessage = (e) => {
         if (socket !== ws) return;
         const m = parse(e.data);
-        if (m) setState((s) => ({ ...s, [m.type]: m.data }));
+        if (!m) return;
+        delay = FIRST_DELAY_MS;
+        setState((s) => ({ ...s, [m.type]: m.data, connected: true }));
       };
       ws.onclose = () => {
         if (socket !== ws || stopped) return;
