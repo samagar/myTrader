@@ -18,6 +18,7 @@ def test_defaults_match_spec():
     assert s.ai.warn_pct == 80
     assert s.ai.pause_pct == 100
     assert s.market.stale_after_seconds == 60
+    assert s.market.history_feed == "sip"
     assert s.server.host == "127.0.0.1"
     assert s.server.port == 8000
 

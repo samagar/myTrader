@@ -15,6 +15,7 @@ ai:
   pause_pct: 100
 market:
   stale_after_seconds: 60
+  history_feed: sip  # sip or iex
 server:
   host: 127.0.0.1
   port: 8000

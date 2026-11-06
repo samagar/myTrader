@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Literal
 from pathlib import Path
 
 import yaml
@@ -35,6 +36,7 @@ class AI(BaseModel):
 
 class Market(BaseModel):
     stale_after_seconds: int = 60
+    history_feed: Literal["sip", "iex"] = "sip"  # bars; recent SIP is auto-replaced by IEX
 
 
 class Server(BaseModel):

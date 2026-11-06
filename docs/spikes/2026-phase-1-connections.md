@@ -1,6 +1,6 @@
 # Phase 1 connection spike
 
-Date prepared: 2026-11-05. Status: Robinhood run complete (sections 2 to 5). Anything still marked "Pending the user's run" needs the user's own Alpaca keys.
+Date prepared: 2026-11-05. Status: Robinhood (sections 2 to 5) and Alpaca (section 6) runs complete.
 
 ## 1. Robinhood terms: limits on custom MCP clients
 
@@ -59,7 +59,19 @@ Tool calls took 0.26 to 0.98 seconds each across 13 calls, with no errors. `init
 
 ## 6. Alpaca SIP history (free plan)
 
-Pending the user's run. Reference from https://alpaca.markets/data on 2026-11-05: Free is IEX only, 200 API calls/min, "15 minute delay via API"; Algo Trader Plus is $99/mo with all US exchanges. The page did not state a SIP delay rule for historical bars, hence the check at 20 and 5 minutes ago.
+Live check run 2026-11-05 on the free plan (SPY, 1-minute bars):
+
+| Check | Result |
+|---|---|
+| SIP bars ending 20 minutes ago | works |
+| SIP bars ending 5 minutes ago | refused: "subscription does not permit querying recent SIP data" |
+| IEX bars ending 5 minutes ago | works |
+| Live stream on IEX | works |
+| Live stream on SIP | refused |
+
+Decision: `market.history_feed = "sip"` by default. `AlpacaProvider.get_bars` clamps SIP to now minus 16 minutes (a 1 minute margin over the 15 minute rule) and fills the newer part of the range from IEX, merged in time order without duplicates (SIP wins at the seam). A range that ends before the cutoff makes a single SIP call. The live stream uses IEX only. Recent bars therefore cover IEX volume only, not the whole market.
+
+Full-market plan: Algo Trader Plus at $99/month (all US exchanges), per https://alpaca.markets/data on 2026-11-05. The free plan is IEX only, 200 API calls/min.
 
 ## How to run
 
