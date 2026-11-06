@@ -16,7 +16,6 @@ A number that is not known is None, never 0. When a missing input could make day
 wrong it is None; when it only loses a day move, day_pnl stays and day_pnl_complete is False.
 """
 import asyncio
-import functools
 import json
 import logging
 from collections.abc import Callable
@@ -26,13 +25,13 @@ from decimal import Decimal
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-import exchange_calendars
 from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session
 
 from mytrader.config import Settings
 from mytrader.db import Base, session_scope
 from mytrader.models import AccountSnapshot, Position, Quote
+from mytrader.portfolio.calendar import xnys
 from mytrader.portfolio.pnl import held_overnight, position_day_pnl
 from mytrader.portfolio.tables import DailyBaseline, DailyPnl, HoldingsSnapshot
 from mytrader.providers.base import PortfolioProvider, ProviderError, QuoteProvider
@@ -121,9 +120,7 @@ class _Baseline:
 # --- market calendar ---------------------------------------------------------------------
 
 
-@functools.cache
-def _xnys() -> exchange_calendars.ExchangeCalendar:
-    return exchange_calendars.get_calendar("XNYS")
+_xnys = xnys
 
 
 def _is_session(day: date) -> bool:
