@@ -347,6 +347,7 @@ def _market_move(
 
     With no P, the symbol is held flat at C. With no C, an unchanged symbol is left out, losing
     only its day move; a changed one would leave realized P&L unmatched, so the sum is None.
+    With neither, the shares were opened today and carry no earlier gain, so they are left out.
     """
     prices = {v.symbol: v.price for v in views}
     move, complete = Decimal("0"), True
@@ -355,7 +356,10 @@ def _market_move(
         lots = [lot for lot in prior if lot.symbol == symbol]
         closes = [_prior_close(lot, quotes.get(symbol)) for lot in lots]
         price = prices.get(symbol)
-        if None in closes or (now and price is None and not closes):
+        if now and price is None and not lots:
+            complete = False
+            continue
+        if None in closes:
             if _holdings(now) != _holdings(lots):
                 return None, False
             complete = False
@@ -518,6 +522,9 @@ class PortfolioService:
             return False
         state = _state_from_json(last_sync.payload_json)
         pending = state.view.realized_failed
+        # Moves after this sync are in no day's number: the next prior close already has them.
+        reached_close = last_sync.ts >= _xnys().session_close(day.isoformat()) - self._stale_after
+        move_complete = state.move_complete and reached_close
         session.execute(
             delete(HoldingsSnapshot).where(
                 HoldingsSnapshot.kind.in_((CLOSED, CLOSED_PENDING)), *in_day
@@ -532,8 +539,9 @@ class PortfolioService:
                         "day": day,
                         "lots": _lots_to_json(state.lots),
                         "realized": state.realized_at_lots,
+                        "unmatched": False,
                         "market_move": state.market_move,
-                        "move_complete": state.move_complete,
+                        "move_complete": move_complete,
                     }
                 ),
             )
@@ -546,7 +554,7 @@ class PortfolioService:
                 state.realized_at_lots,
                 Decimal(json.loads(baseline.positions_json)["carry"]),
                 state.market_move,
-                state.move_complete,
+                move_complete,
             )
             return True
         log.warning("Holding back the result for %s: it cannot be final yet", day)
@@ -577,8 +585,10 @@ class PortfolioService:
                 if carry is None:
                     continue
                 stored = json.loads(row.payload_json)
-                if stored["realized"] is None:  # no read matched the lots, so this one has to
-                    stored["realized"] = str(realized)
+                if stored["realized"] is None:
+                    # No read matched the lots, so this one has to. A sale after the lots would
+                    # sit in this day and offset in the next: flag both.
+                    stored.update(realized=str(realized), unmatched=True, move_complete=False)
                     row.payload_json = json.dumps(stored)
                 if stored["market_move"] is not None:
                     _record_day(
@@ -607,7 +617,10 @@ class PortfolioService:
                 return
             close_day = date.fromisoformat(stored["carry_from"])
             closing = _closing_row(session, close_day)
-            saved = _decimal(json.loads(closing.payload_json)["realized"]) if closing else None
+            if closing is None:
+                return
+            closed = json.loads(closing.payload_json)
+            saved = _decimal(closed["realized"])
         if saved is None:
             return
         last = _xnys().previous_session(day.isoformat())
@@ -621,6 +634,8 @@ class PortfolioService:
             row = session.get(DailyBaseline, day)
             if row is not None:
                 stored["carry"] = str(sum(read, Decimal("0")) - saved)
+                if closed["unmatched"]:
+                    stored["basis"] = "approximate"
                 row.positions_json = json.dumps(stored)
 
     async def _fetch(self, day: date) -> _Fetched | None:

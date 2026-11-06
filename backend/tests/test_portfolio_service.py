@@ -19,6 +19,7 @@ UTC = timezone.utc
 THU_10AM_ET = datetime(2026, 11, 5, 15, 0, tzinfo=UTC)
 FRI_10AM_ET = THU_10AM_ET + timedelta(days=1)
 WED_10AM_ET = THU_10AM_ET - timedelta(days=1)
+THU_LAST_SYNC = datetime(2026, 11, 5, 20, 59, tzinfo=UTC)  # 3:59pm: stale_after before the close
 SAT_NOON_ET = datetime(2026, 11, 7, 17, 0, tzinfo=UTC)
 WED = date(2026, 11, 4)
 THU = date(2026, 11, 5)
@@ -462,10 +463,12 @@ async def test_unchanged_symbol_with_no_close_is_left_out(
     assert v.day_pnl == D("10") and v.day_pnl_complete is False
 
 
-async def test_opened_today_with_no_price_has_no_day_pnl(service, fake_portfolio):
+async def test_opened_today_with_no_price_does_not_blank_day_pnl(service, fake_portfolio):
     await service.sync()
     fake_portfolio.positions = [position(), position("NEW", "7", "50")]
-    assert (await service.sync()).day_pnl is None
+    v = await service.sync()
+    assert v.day_pnl == D("50") and v.open_day_pnl == D("50")
+    assert v.unpriced_symbols == ["NEW"] and v.day_pnl_complete is False
 
 
 async def test_symbol_unpriced_today_holds_at_its_close(service, fake_portfolio, fake_quotes, clock):
@@ -833,8 +836,9 @@ async def test_held_back_close_finishes_on_a_weekend(service, fake_portfolio, en
 
 
 async def test_reclose_while_failing_keeps_the_good_row_flagged(
-    service, fake_portfolio, engine
+    service, fake_portfolio, engine, clock
 ):
+    clock.now = THU_LAST_SYNC
     await service.sync()
     service.close_day(THU)
     fake_portfolio.fail_realized_with(ProviderError("x"))
@@ -905,9 +909,91 @@ async def test_incomplete_day_is_recorded_as_incomplete(service, fake_portfolio,
         assert s.get(DailyPnl, THU).complete is False
 
 
-async def test_complete_day_is_recorded_as_complete(service, engine):
+async def test_complete_day_is_recorded_as_complete(service, engine, clock):
+    clock.now = THU_LAST_SYNC
     await service.sync()
     service.close_day(THU)
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).complete is True
+
+
+@pytest.mark.parametrize(
+    "last_sync,complete",
+    [
+        pytest.param(THU_LAST_SYNC, True, id="at-the-limit"),
+        pytest.param(THU_LAST_SYNC - timedelta(seconds=1), False, id="just-before-the-limit"),
+        pytest.param(datetime(2026, 11, 27, 17, 59, tzinfo=UTC), True, id="half-day-at-limit"),
+        pytest.param(datetime(2026, 11, 27, 17, 58, tzinfo=UTC), False, id="half-day-early"),
+    ],
+)
+async def test_day_is_complete_only_if_a_sync_reached_the_close(
+    service, engine, clock, last_sync, complete
+):
+    clock.now = last_sync
+    await service.sync()
+    day = last_sync.date()
+    service.close_day(day)
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, day).complete is complete
+
+
+async def test_catch_up_from_an_early_sync_is_incomplete(service, fake_quotes, clock, engine):
+    await service.sync()  # 10am; the stock then falls and close_day never runs
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(price="85", prior_close="85", ts=clock.now)}
+    await service.sync()
+    with session_scope(engine) as s:
+        row = s.get(DailyPnl, THU)
+        assert row.pnl == D("50") and row.complete is False
+
+
+async def test_held_back_close_from_an_early_sync_stays_incomplete(
+    service, fake_portfolio, engine
+):
+    await service.sync()
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    await service.sync()
+    service.close_day(THU)
+    fake_portfolio.fail_realized_with(None)
+    await service.sync()
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).complete is False
+
+
+async def test_figure_never_matched_to_the_lots_flags_both_days(
+    make_service, fake_portfolio, fake_quotes, clock, engine
+):
+    service = make_service()
+    clock.now = THU_LAST_SYNC
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    await service.sync()
+    service.close_day(THU)
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(ts=clock.now)}
+    await service.sync()
+    fake_portfolio.fail_realized_with(None)
+    v = await service.sync()
+    assert v.baseline_approximate is True and v.day_pnl_complete is False
+    assert v.day_pnl == D("50")
+    with session_scope(engine) as s:
+        assert s.get(DailyPnl, THU).complete is False
+        assert json.loads(s.get(DailyBaseline, FRI).positions_json)["basis"] == "approximate"
+    assert make_service().view().baseline_approximate is True
+
+
+async def test_saved_figure_that_matched_flags_neither_day(
+    service, fake_portfolio, fake_quotes, clock, engine
+):
+    clock.now = THU_LAST_SYNC
+    await service.sync()
+    fake_portfolio.fail_realized_with(ProviderError("x"))
+    await service.sync()
+    service.close_day(THU)
+    fake_portfolio.fail_realized_with(None)
+    clock.now = FRI_10AM_ET
+    fake_quotes.quotes = {"AAPL": quote(ts=clock.now)}
+    v = await service.sync()
+    assert v.baseline_approximate is False and v.day_pnl_complete is True
     with session_scope(engine) as s:
         assert s.get(DailyPnl, THU).complete is True
 
