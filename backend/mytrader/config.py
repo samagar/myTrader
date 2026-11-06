@@ -29,6 +29,16 @@ class Risk(BaseModel):
     pdt_warn_equity: Decimal = Field(Decimal("27500"), ge=0)
 
 
+class Signals(BaseModel):
+    risk_per_trade_pct: Decimal = Field(Decimal("0.5"), gt=0)
+    max_trades_per_day: int = Field(5, ge=1)
+    alert_score: int = Field(80, ge=0, le=100)
+    a_plus_score: int = Field(90, ge=0, le=100)
+    max_spread_pct: Decimal = Field(Decimal("0.3"), gt=0)
+    allow_swing_into_earnings: bool = False
+    paper_mode: bool = True
+
+
 class Alerts(BaseModel):
     max_per_hour: int = Field(6, ge=0)
     cooldown_minutes: int = Field(30, ge=0)
@@ -96,6 +106,7 @@ class Settings(BaseSettings):
 
     goals: Goals = Goals()
     risk: Risk = Risk()
+    signals: Signals = Signals()
     alerts: Alerts = Alerts()
     ai: AI = AI()
     market: Market = Market()

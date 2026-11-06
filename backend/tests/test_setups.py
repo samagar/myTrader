@@ -139,8 +139,8 @@ def test_a_stale_breakout_is_not_a_trigger():
     bars = opening_bars() + [mb(15, "101.5")]
     three_pm = datetime(2026, 11, 5, 20, 0, tzinfo=timezone.utc)
     assert SETUPS["orb_long"](ctx(bars, now=three_pm)) is None
-    assert SETUPS["orb_long"](ctx(bars, now=at(17))) is not None  # 2 minutes old is still fresh
-    assert SETUPS["orb_long"](ctx(bars, now=at(18))) is None
+    assert SETUPS["orb_long"](ctx(bars, now=at(18))) is not None  # ended 2 minutes ago: still fresh
+    assert SETUPS["orb_long"](ctx(bars, now=at(18) + timedelta(seconds=1))) is None
 
 
 def test_half_day_bars_after_the_early_close_are_ignored():
@@ -400,3 +400,9 @@ def test_build_context_feeds_the_setups_end_to_end():
     second = build_context("XYZ", at(17), bars, [], hist)
     assert second.rvols[-2] == D(2)
     assert SETUPS["orb_long"](second) is None  # already fired on the previous bar
+
+
+def test_a_late_published_bar_does_not_lose_the_trigger():
+    bars = opening_bars() + [mb(15, "101.5", high="101.6", low="101.4")]
+    now = bars[-1].ts + timedelta(minutes=2, seconds=30)  # next bar not published yet
+    assert SETUPS["orb_long"](ctx(bars, now=now)) is not None

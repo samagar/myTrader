@@ -1,8 +1,7 @@
 """Launch trading setups: pure functions of a MarketContext, plus the one context builder.
 
-A setup never keeps state. "Once per symbol per session" is enforced by the store and caller;
-here a trigger fires only on the bar that first satisfies its rule (the prior bar did not), so
-a setup does not repeat on every following minute."""
+A setup never keeps state. A trigger fires only on the first bar today that satisfies its rule,
+so live scanning and the backtester agree on one trigger per symbol, setup and session."""
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -122,12 +121,12 @@ def cumulative_rvols(bars: list[Bar], today: date, history: VolumeHistory) -> li
 
 def _view(ctx: MarketContext):
     """(bars, vwaps, rvols) of the visible bars, or None when the lists don't line up or the last
-    visible bar is more than 2 minutes older than `now`."""
+    visible bar ended more than 2 minutes before `now`."""
     n = len(ctx.bars_1m)
     if len(ctx.vwaps) != n or len(ctx.rvols) != n:
         return None
     idx = _visible_indices(ctx.bars_1m, ctx.now)
-    if not idx or ctx.now - ctx.bars_1m[idx[-1]].ts > FRESH:
+    if not idx or ctx.now - (ctx.bars_1m[idx[-1]].ts + MINUTE) > FRESH:
         return None
     return ([ctx.bars_1m[i] for i in idx], [ctx.vwaps[i] for i in idx], [ctx.rvols[i] for i in idx])
 

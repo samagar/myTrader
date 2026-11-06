@@ -33,3 +33,12 @@ def session_close(day: date) -> datetime | None:
     if not xnys().is_session(day.isoformat()):
         return None
     return xnys().session_close(day.isoformat()).to_pydatetime()
+
+
+def next_sessions(day: date, count: int) -> list[date]:
+    """The next `count` NYSE sessions strictly after `day`."""
+    out, current = [], xnys().date_to_session(day.isoformat(), direction="previous")
+    for _ in range(count):
+        current = xnys().next_session(current)
+        out.append(current.date())
+    return out
