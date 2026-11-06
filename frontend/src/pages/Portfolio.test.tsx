@@ -105,6 +105,16 @@ describe("Portfolio connection", () => {
     expect(document.body.textContent).not.toMatch(/sorry|apolog/i);
   });
 
+  test("the command comes from the status, with no fallback of its own", () => {
+    const sent = { ...status(), reconnect_command: "cd /app/backend && /app/.venv/bin/python -m mytrader.robinhood_login" };
+    const empty = portfolio({ positions: [], equity: null });
+    const { unmount } = render(<Portfolio live={live({ portfolio: empty, status: sent })} />);
+    expect(screen.getByText(sent.reconnect_command)).toBeInTheDocument();
+    unmount();
+    render(<Portfolio live={live({ portfolio: empty, status: null })} />);
+    expect(document.body.textContent).not.toMatch(/mytrader\.robinhood_login/);
+  });
+
   test("Robinhood reauth shows a Reconnect panel whose button posts", async () => {
     const { fn, calls } = stubFetch({ "/api/robinhood/reconnect": { command: "x" } });
     vi.stubGlobal("fetch", fn);

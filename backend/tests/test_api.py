@@ -1,4 +1,5 @@
 import asyncio
+import time
 import webbrowser
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -16,9 +17,11 @@ from mytrader.api.ws import Hub, origin_allowed
 from mytrader.config import load_settings
 from mytrader.container import Container
 from mytrader.providers.base import AuthExpired
+from mytrader.providers.robinhood_auth import LOGIN_COMMAND
 from tests.conftest import LocalClient
 
 THU_10AM_ET = datetime(2026, 11, 5, 15, 0, tzinfo=timezone.utc)
+SAT_NOON_ET = datetime(2026, 11, 7, 17, 0, tzinfo=timezone.utc)
 EVIL = {"origin": "https://evil.example"}
 LOCAL = {"origin": "http://localhost:5173"}
 
@@ -283,8 +286,68 @@ def test_reconnect_returns_the_command_and_opens_nothing(demo_client, container,
     container.auth_paused = True
     response = demo_client.post("/api/robinhood/reconnect")
     assert response.status_code == 200
-    assert response.json()["command"] == "python -m mytrader.robinhood_login"
+    assert response.json()["command"] == LOGIN_COMMAND
     assert container.auth_paused is False
+
+
+def wait_until(check):
+    for _ in range(200):
+        if check():
+            return
+        time.sleep(0.01)
+    pytest.fail("the background sync did not finish")
+
+
+@pytest.fixture
+def closed_client(config_path):
+    container = Container.demo(
+        load_settings(None), clock=lambda: SAT_NOON_ET, channels=[], config_path=config_path
+    )
+    with LocalClient(create_app(container.settings, container)) as client:
+        yield client, container
+
+
+def test_signed_in_syncs_while_the_market_is_closed(closed_client):
+    client, container = closed_client
+    provider = container.portfolio_provider
+    provider.fail_with(AuthExpired("sign in"))
+    client.portal.call(container.tick)
+    assert client.get("/api/status").json()["market_open"] is False
+    assert client.get("/api/status").json()["robinhood_paused"] is True
+    provider.fail_with(None)
+    calls = provider.sync_calls
+    assert client.post("/api/robinhood/reconnect").status_code == 200
+    wait_until(lambda: client.get("/api/status").json()["sources"]["robinhood"]["state"] == "live")
+    assert provider.sync_calls == calls + 1
+    assert client.get("/api/status").json()["robinhood_paused"] is False
+
+
+def test_signed_in_replies_before_the_sync_finishes(closed_client, monkeypatch):
+    client, container = closed_client
+    provider = container.portfolio_provider
+    gate = client.portal.call(asyncio.Event)
+    read = provider.get_accounts
+    entered = []
+
+    async def slow():
+        entered.append(True)
+        await gate.wait()
+        return await read()
+
+    monkeypatch.setattr(provider, "get_accounts", slow)
+    assert client.post("/api/robinhood/reconnect").status_code == 200  # the gate is still shut
+    wait_until(lambda: entered)
+    assert client.portal.call(container._job_lock.locked)  # the sync holds the existing lock
+    client.portal.call(gate.set)
+    wait_until(lambda: not client.portal.call(container._job_lock.locked))
+
+
+def test_signed_in_before_finishing_sign_in_pauses_again(closed_client):
+    client, container = closed_client
+    container.portfolio_provider.fail_with(AuthExpired("sign in"))
+    client.portal.call(container.tick)
+    assert client.post("/api/robinhood/reconnect").status_code == 200
+    wait_until(lambda: client.get("/api/status").json()["robinhood_paused"] is True)
 
 
 def test_expired_auth_shows_in_status(demo_client, container):

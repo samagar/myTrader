@@ -95,5 +95,6 @@ async def patch_settings(request: Request) -> Any:
 async def reconnect(request: Request) -> Any:
     container = _container(request)
     command = container.reconnect()
+    container.sync_soon()
     await container.publish("status")
     return {"command": command}

@@ -10,6 +10,8 @@ import contextlib
 import json
 import logging
 import math
+import shlex
+import sys
 import threading
 import time
 import webbrowser
@@ -33,6 +35,7 @@ from mcp.shared.auth import (
     ProtectedResourceMetadata,
 )
 
+from mytrader.config import REPO_ROOT
 from mytrader.providers.base import AuthExpired
 
 SERVER_URL = "https://agent.robinhood.com/mcp/trading"
@@ -40,7 +43,12 @@ KEYRING_SERVICE = "mytrader.robinhood.mcp"
 DEFAULT_CALLBACK_PORT = 53682
 RISKY_SCOPE_WORDS = ("trad", "order", "write", "transfer", "internal")  # "trad": trade, trading
 STORED_KEYS = ("tokens", "client_info", "token_expires_at", "oauth_discovery")
-SIGN_IN_NEEDED = "Robinhood sign-in is needed: run python -m mytrader.robinhood_login"
+# This interpreter and the backend folder, so the command works pasted into any terminal.
+LOGIN_COMMAND = (
+    f"cd {shlex.quote(str(REPO_ROOT / 'backend'))} && "
+    f"{shlex.join([sys.executable, '-m', 'mytrader.robinhood_login'])}"
+)
+SIGN_IN_NEEDED = f"Robinhood sign-in is needed: run {LOGIN_COMMAND}"
 
 logging.getLogger("mcp.client.auth").setLevel(logging.CRITICAL + 1)  # its logs can carry token material
 

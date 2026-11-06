@@ -38,7 +38,7 @@ from mytrader.portfolio.tables import DailyPnl
 from mytrader.providers.alpaca import AlpacaProvider
 from mytrader.providers.demo import DemoMarket, demo_accounts, demo_positions
 from mytrader.providers.fake import FakePortfolioProvider
-from mytrader.providers.robinhood_auth import background_session
+from mytrader.providers.robinhood_auth import LOGIN_COMMAND, background_session
 from mytrader.providers.robinhood_mcp import RobinhoodMcpProvider
 from mytrader.providers.status import StatusRegistry
 from mytrader.providers.yahoo import YahooProvider
@@ -46,7 +46,6 @@ from mytrader.scheduler import Scheduler
 
 log = logging.getLogger(__name__)
 
-LOGIN_COMMAND = "python -m mytrader.robinhood_login"
 BROADCAST_EVERY = 1.0  # seconds; ticks arrive far faster than a screen needs them
 STARTUP_WAIT = 2.0  # seconds to hold startup for the first numbers; a slow source does not block
 HISTORY_DAYS = 45  # covers the current month and a week that began in the one before
@@ -115,6 +114,7 @@ class Container:
         self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
         self._job_lock = asyncio.Lock()  # sync and close_day must never overlap
         self._runner: asyncio.Task | None = None
+        self._background: set[asyncio.Task] = set()  # syncs asked for outside the schedule
 
     @classmethod
     def demo(
@@ -188,6 +188,10 @@ class Container:
             runner.cancel()
             with suppress(asyncio.CancelledError):
                 await runner
+        background = list(self._background)
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
         self.throttle.cancel()
         await self.stream.stop()
 
@@ -247,6 +251,13 @@ class Container:
         pressing this before the sign-in finishes does not alert twice."""
         self.auth_paused = False
         return LOGIN_COMMAND
+
+    def sync_soon(self) -> None:
+        """One sync in the background, under the job lock, so the caller need not wait for it.
+        The schedule does not sync while the market is closed; this runs at any hour."""
+        task = asyncio.create_task(self.scheduler.sync_now())
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     def update_settings(self, patch: Any) -> None:
         """Validate, save, then apply: a change that cannot be saved does not take effect."""

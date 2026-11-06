@@ -1,4 +1,6 @@
 import asyncio
+import subprocess
+import sys
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 
@@ -15,6 +17,7 @@ from mytrader.portfolio.tables import DailyPnl
 from mytrader.db import session_scope
 from mytrader.providers.alpaca import AlpacaProvider, FatalProviderError
 from mytrader.providers.base import AuthExpired, ProviderError
+from mytrader.providers.robinhood_auth import LOGIN_COMMAND, SIGN_IN_NEEDED
 from mytrader.providers.fake import FakeQuoteProvider
 from mytrader.providers.robinhood_mcp import RobinhoodMcpProvider, ToolNotAllowed
 from mytrader.providers.status import StatusRegistry
@@ -314,11 +317,48 @@ async def test_reconnect_lets_the_next_sync_retry(container, fake_portfolio):
     fake_portfolio.fail_with(AuthExpired("sign in"))
     await container.tick()
     fake_portfolio.fail_with(None)
-    assert container.reconnect() == "python -m mytrader.robinhood_login"
+    assert container.reconnect() == LOGIN_COMMAND
     assert container.status_view()["robinhood_paused"] is False
     assert await container.tick() is True
     assert fake_portfolio.sync_calls == 2
     assert container.status.snapshot()["robinhood"].state == "live"
+
+
+def test_login_command_works_when_pasted_anywhere(tmp_path):
+    assert sys.executable in LOGIN_COMMAND
+    done = subprocess.run(
+        f"{LOGIN_COMMAND} --help", shell=True, cwd=tmp_path, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    assert "--forget" in done.stdout
+
+
+def test_status_and_alert_carry_the_same_command(container):
+    assert container.status_view()["reconnect_command"] == LOGIN_COMMAND
+    assert LOGIN_COMMAND in SIGN_IN_NEEDED
+
+
+async def test_sync_now_runs_when_the_market_is_closed_and_records_the_job(
+    scheduler, clock, fake_portfolio
+):
+    clock.now = SATURDAY_NOON_ET
+    await scheduler.sync_now()
+    assert fake_portfolio.sync_calls == 1
+    assert scheduler.status["sync"].error is None
+
+
+async def test_stop_cancels_a_sync_still_running(container, fake_portfolio, monkeypatch):
+    stuck = asyncio.Event()
+
+    async def hang():
+        stuck.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(fake_portfolio, "get_accounts", hang)
+    container.sync_soon()
+    await asyncio.wait_for(stuck.wait(), 1)
+    await asyncio.wait_for(container.stop(), 1)
+    assert not container._background
 
 
 async def test_same_expiry_alerts_once_across_a_reconnect(container, fake_portfolio, sent_alerts):

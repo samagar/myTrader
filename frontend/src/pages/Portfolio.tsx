@@ -89,9 +89,7 @@ export function Portfolio({ live }: { live: LiveState }) {
                     ? "No open positions came back. If that looks wrong, sign in again."
                     : "Sign in to see your holdings here."}
               </p>
-              {issue !== "reauth" && (
-                <ReconnectSteps command={status?.reconnect_command ?? "python -m mytrader.robinhood_login"} />
-              )}
+              {issue !== "reauth" && status && <ReconnectSteps command={status.reconnect_command} />}
             </div>
           ) : (
             <HoldingsTable positions={positions} />

@@ -8,6 +8,7 @@ from mytrader.alerts.dispatcher import Alert, AlertDispatcher
 from mytrader.alerts.rules import AlertMonitor
 from mytrader.config import Settings
 from mytrader.portfolio.goals import compute_goals
+from mytrader.providers.robinhood_auth import LOGIN_COMMAND
 
 THU = date(2026, 11, 5)
 FRI = date(2026, 11, 6)
@@ -160,7 +161,7 @@ async def test_auth_expiry_fires_critical_once(monitor, channel):
     await monitor.auth_expired()
     assert keys(channel) == ["robinhood-auth"]
     assert channel.sent[0].priority == "critical"
-    assert "python -m mytrader.robinhood_login" in channel.sent[0].body
+    assert LOGIN_COMMAND in channel.sent[0].body
 
 
 async def test_new_expiry_after_recovery_beats_the_cooldown(monitor, channel):

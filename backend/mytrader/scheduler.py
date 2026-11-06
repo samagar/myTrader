@@ -76,6 +76,10 @@ class Scheduler:
             await self._run("stream", self._jobs.follow_holdings)
         self.primed.set()
 
+    async def sync_now(self) -> None:
+        """One sync on request, whatever the hour."""
+        await self._run("sync", self._jobs.tick)
+
     async def run_due(self) -> None:
         now = self._clock()
         if is_market_open(now):
