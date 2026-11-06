@@ -104,7 +104,7 @@ def _period(
         actual_usd=actual_usd,
         target_usd=None if equity is None else equity * target_pct / HUNDRED,
         progress=_ratio(actual_pct, target_pct),
-        pace=None if actual_pct is None else _pace(actual_pct, target_pct, len(known), len(sessions)),
+        pace=None if actual_pct is None else _pace(actual_pct, target_pct, len(elapsed), len(sessions)),
         trading_day=len(elapsed),
         trading_days_total=len(sessions),
         missing_days=len(elapsed) - len(known),

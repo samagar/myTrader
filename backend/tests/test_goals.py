@@ -106,3 +106,10 @@ def test_pace_ahead_and_on_track():
 def test_from_rows():
     r = SimpleNamespace(day=date(2026, 11, 4), pnl=D("5"), pct=None, equity_start=D("0"), complete=False)
     assert from_rows([r]) == [DayResult(date(2026, 11, 4), D("5"), None, False)]
+
+
+def test_missing_sessions_do_not_shrink_expected_pace():
+    # only today is known (2%); 3 earlier sessions are missing, so the week is behind
+    g = compute_goals([], D("1000"), D("50000"), date(2026, 11, 5), S)
+    assert g.week.missing_days == 3 and g.week.pace == "behind"
+    assert g.month.pace == "behind"
