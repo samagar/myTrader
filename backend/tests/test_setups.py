@@ -1,8 +1,8 @@
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 
-from mytrader.engine.indicators import NY, session_vwap
-from mytrader.engine.setups import SETUPS, MarketContext, build_context
+from mytrader.engine.indicators import NY
+from mytrader.engine.setups import SETUPS, MarketContext, build_context, cumulative_vwaps
 from mytrader.models import Bar
 
 # 2026-11-05 is a Thursday on EST (UTC-5): the open, 9:30 ET, is 14:30 UTC.
@@ -25,13 +25,15 @@ def opening_bars():
     return [mb(m, 100, high=101, low=99) for m in range(15)]
 
 
-def ctx(bars, rvol="2", prior_rvol=None, now=None, daily=()):
-    now = now or bars[-1].ts
-    visible = [b for b in bars if b.ts <= now]
+def ctx(bars, rvol="2", rvols=None, vwaps=None, now=None, daily=()):
+    """A context the way build_context would make it, except `now` defaults to the end of the
+    last bar and rvol is the same for every bar unless `rvols` gives one per bar."""
+    now = now or bars[-1].ts + timedelta(minutes=1)
+    rv = [None if r is None else D(r) for r in (rvols if rvols is not None else [rvol] * len(bars))]
+    vw = cumulative_vwaps(bars) if vwaps is None else vwaps
     return MarketContext(
         symbol="XYZ", now=now, bars_1m=bars, daily=list(daily), prior=None,
-        vwap=session_vwap(visible), rvol=D(rvol) if rvol is not None else None,
-        atr=None, prior_rvol=D(prior_rvol) if prior_rvol is not None else None)
+        vwap=vw[-1] if vw else None, rvol=rv[-1] if rv else None, atr=None, vwaps=vw, rvols=rv)
 
 
 def reflect_bar(b, pivot=100):
@@ -41,10 +43,9 @@ def reflect_bar(b, pivot=100):
 
 def reflect_ctx(c, pivot=100):
     bars = [reflect_bar(b, pivot) for b in c.bars_1m]
-    daily = [reflect_bar(b, pivot) for b in c.daily]
-    visible = [b for b in bars if b.ts <= c.now]
-    return MarketContext(c.symbol, c.now, bars, daily, None, session_vwap(visible), c.rvol,
-                         None, c.prior_rvol)
+    vw = cumulative_vwaps(bars)
+    return MarketContext(c.symbol, c.now, bars, [reflect_bar(b, pivot) for b in c.daily], None,
+                         vw[-1] if vw else None, c.rvol, None, vw, list(c.rvols))
 
 
 # ---- opening range breakout ----
@@ -93,18 +94,65 @@ def test_orb_short_needs_price_below_vwap():
 
 def test_orb_fires_only_on_the_first_bar_that_satisfies_it():
     bars = opening_bars() + [mb(15, "101.5"), mb(16, "102")]
-    assert SETUPS["orb_long"](ctx(bars[:16], rvol="2")) is not None
-    # the prior bar had rvol 2 and was already out of the range: no repeat
-    assert SETUPS["orb_long"](ctx(bars, rvol="2", prior_rvol="2")) is None
-    # the prior bar lacked the volume, so this bar is the first to satisfy the rule
-    assert SETUPS["orb_long"](ctx(bars, rvol="2", prior_rvol="1.0")) is not None
-    assert SETUPS["orb_long"](ctx(bars, rvol="2", prior_rvol=None)) is not None
+    assert SETUPS["orb_long"](ctx(bars[:16])) is not None
+    assert SETUPS["orb_long"](ctx(bars)) is None
+
+
+def test_orb_does_not_refire_after_returning_inside_the_range():
+    bars = opening_bars() + [mb(15, "101.5"), mb(16, "100.5"), mb(17, "102")]
+    assert SETUPS["orb_long"](ctx(bars[:16])) is not None
+    assert SETUPS["orb_long"](ctx(bars)) is None
+
+
+def test_orb_does_not_refire_after_an_rvol_dip():
+    bars = opening_bars() + [mb(15, "101.5"), mb(16, "102"), mb(17, "103")]
+    rv = ["2"] * 15 + ["2", "1.0", "2"]
+    assert SETUPS["orb_long"](ctx(bars, rvols=rv)) is None
+
+
+def test_orb_does_not_refire_after_a_history_hole():
+    bars = opening_bars() + [mb(15, "101.5"), mb(16, "102"), mb(17, "103")]
+    rv = ["2"] * 15 + ["2", None, "2"]
+    assert SETUPS["orb_long"](ctx(bars, rvols=rv)) is None
+
+
+def test_orb_fires_late_when_earlier_bars_lacked_volume():
+    bars = opening_bars() + [mb(15, "101.5"), mb(16, "102")]
+    assert SETUPS["orb_long"](ctx(bars, rvols=["2"] * 15 + ["1.0", "2"])) is not None
 
 
 def test_setup_ignores_future_bars():
     bars = opening_bars() + [mb(15, "100.5"), mb(16, "102")]
+    assert SETUPS["orb_long"](ctx(bars, now=at(16))) is None  # bar 16 is not finished yet
+    assert SETUPS["orb_long"](ctx(bars, now=at(17))) is not None
+
+
+def test_a_bar_stamped_now_is_still_open_and_invisible():
+    bars = opening_bars() + [mb(15, "101.5")]
     assert SETUPS["orb_long"](ctx(bars, now=at(15))) is None
     assert SETUPS["orb_long"](ctx(bars, now=at(16))) is not None
+    built = build_context("XYZ", at(15), bars, [], {})
+    assert built.bars_1m[-1].ts == at(14)
+
+
+def test_a_stale_breakout_is_not_a_trigger():
+    bars = opening_bars() + [mb(15, "101.5")]
+    three_pm = datetime(2026, 11, 5, 20, 0, tzinfo=timezone.utc)
+    assert SETUPS["orb_long"](ctx(bars, now=three_pm)) is None
+    assert SETUPS["orb_long"](ctx(bars, now=at(17))) is not None  # 2 minutes old is still fresh
+    assert SETUPS["orb_long"](ctx(bars, now=at(18))) is None
+
+
+def test_half_day_bars_after_the_early_close_are_ignored():
+    # 2026-11-27 closes at 13:00 ET (18:00 UTC)
+    def hb(h, m, price):
+        c = D(price)
+        return Bar("XYZ", datetime(2026, 11, 27, h, m, tzinfo=timezone.utc), c, c, c, c, 100)
+    bars = [hb(17, 55, 100), hb(18, 5, 500)]  # 12:55 ET and 13:05 ET
+    now = datetime(2026, 11, 27, 18, 10, tzinfo=timezone.utc)
+    built = build_context("XYZ", now, bars, [], {})
+    assert [b.ts.hour * 60 + b.ts.minute for b in built.bars_1m] == [17 * 60 + 55]
+    assert built.vwap == D(100)
 
 
 # ---- VWAP reclaim / loss ----
@@ -136,10 +184,35 @@ def test_vwap_reclaim_needs_volume():
     assert SETUPS["vwap_reclaim_long"](ctx(vwap_series(), rvol="1.1")) is None
 
 
+def test_vwap_reclaim_window_is_the_bars_before_the_two_confirming_bars():
+    # 3 qualifying bars among fewer than 10 is enough
+    ok = [mb(m, c) for m, c in enumerate([100, 98, 98, 98, 99, 99])]
+    assert SETUPS["vwap_reclaim_long"](ctx(ok, rvol="2")) is not None
+    # the confirming bars themselves do not count toward the 3
+    short = [mb(m, c) for m, c in enumerate([100, 98, 98, 99, 99])]
+    assert SETUPS["vwap_reclaim_long"](ctx(short, rvol="2")) is None
+
+
+def test_vwap_reclaim_ignores_below_bars_older_than_ten_before_the_confirmation():
+    # VWAP pinned at 100; a close of exactly 100 is on neither side
+    def run(dips_at):
+        closes = [98 if i in dips_at else 100 for i in range(13)] + [101, 101]
+        bars = [mb(m, c) for m, c in enumerate(closes)]
+        return SETUPS["vwap_reclaim_long"](ctx(bars, vwaps=[D(100)] * len(bars)))
+    assert run({0, 1, 2}) is None  # the dips are 11+ bars before the confirming pair
+    assert run({3, 4, 5}) is not None  # same dips inside the 10-bar window
+
+
 def test_vwap_reclaim_fires_only_on_the_first_bar_that_satisfies_it():
     bars = vwap_series() + [mb(8, 99)]
-    assert SETUPS["vwap_reclaim_long"](ctx(bars, rvol="2", prior_rvol="1.5")) is None
-    assert SETUPS["vwap_reclaim_long"](ctx(bars, rvol="2", prior_rvol="1.1")) is not None
+    assert SETUPS["vwap_reclaim_long"](ctx(bars, rvol="2")) is None
+
+
+def test_vwap_does_not_fire_a_second_reclaim():
+    closes = [100, 98, 98, 98, 98, 98, 99, 99] + [97] * 4 + [99, 99]
+    bars = [mb(m, c) for m, c in enumerate(closes)]
+    assert SETUPS["vwap_reclaim_long"](ctx(bars[:8], rvol="2")) is not None
+    assert SETUPS["vwap_reclaim_long"](ctx(bars, rvol="2")) is None
 
 
 def test_vwap_loss_short_fires_on_the_mirrored_series():
@@ -251,7 +324,7 @@ def test_missing_rvol_means_no_trigger():
 
 def test_missing_vwap_means_no_trigger():
     c = ctx(opening_bars() + [mb(15, "101.5")])
-    no_vwap = MarketContext(c.symbol, c.now, c.bars_1m, [], None, None, c.rvol, None)
+    no_vwap = ctx(c.bars_1m, vwaps=[None] * len(c.bars_1m))
     assert SETUPS["orb_long"](no_vwap) is None
     assert SETUPS["vwap_reclaim_long"](no_vwap) is None
 
@@ -273,10 +346,10 @@ def test_build_context_drops_bars_after_now_and_outside_the_session():
     pre = mb(-30, 50)  # 9:00 ET
     next_day = Bar("XYZ", at(0) + timedelta(days=1), D(1), D(1), D(1), D(1), 1)
     bars = [pre] + opening_bars() + [mb(15, "101.5"), next_day]
-    c = build_context("XYZ", at(10), bars, [], {})
+    c = build_context("XYZ", at(11), bars, [], {})
     assert [b.ts for b in c.bars_1m] == [at(m) for m in range(11)]
     assert c.vwap == D(100)
-    assert c.rvol is None and c.prior_rvol is None
+    assert c.rvol is None and c.rvols == [None] * 11
 
 
 def test_build_context_excludes_todays_unfinished_daily_bar():
@@ -301,28 +374,29 @@ def test_build_context_computes_rvol_and_prior_rvol_without_peeking_ahead():
         date(2026, 11, 5): {10: 10**9, 9: 10**9},  # today's own row is never history
         date(2026, 11, 6): {10: 10**9, 9: 10**9},  # nor is a later session
     })
-    c = build_context("XYZ", at(10), bars, [], hist)
+    c = build_context("XYZ", at(11), bars, [], hist)
     assert c.rvol == D("1.1")
-    assert c.prior_rvol == D("1000") / D("500")
+    assert c.rvols[-2] == D("1000") / D("500")
+    assert len(c.rvols) == len(c.vwaps) == len(c.bars_1m)
 
 
 def test_build_context_rvol_none_with_too_little_history():
-    c = build_context("XYZ", at(10), opening_bars()[:11], [], history({10: 1000, 9: 500}, sessions=4))
+    c = build_context("XYZ", at(11), opening_bars()[:11], [], history({10: 1000, 9: 500}, sessions=4))
     assert c.rvol is None
 
 
 def test_build_context_skips_sessions_missing_the_minute():
     hist = history({10: 1000, 9: 500}, sessions=5)
     del hist[min(hist)][10]
-    assert build_context("XYZ", at(10), opening_bars()[:11], [], hist).rvol is None
+    assert build_context("XYZ", at(11), opening_bars()[:11], [], hist).rvol is None
 
 
 def test_build_context_feeds_the_setups_end_to_end():
     bars = opening_bars() + [mb(15, "101.5"), mb(16, "102")]
     hist = history({14: 1500, 15: 800, 16: 850})
-    first = build_context("XYZ", at(15), bars, [], hist)
+    first = build_context("XYZ", at(16), bars, [], hist)
     assert first.rvol == D(2)  # 1600 / 800
     assert SETUPS["orb_long"](first) is not None
-    second = build_context("XYZ", at(16), bars, [], hist)
-    assert second.prior_rvol == D(2)
+    second = build_context("XYZ", at(17), bars, [], hist)
+    assert second.rvols[-2] == D(2)
     assert SETUPS["orb_long"](second) is None  # already fired on the previous bar

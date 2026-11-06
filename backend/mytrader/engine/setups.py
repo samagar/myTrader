@@ -4,7 +4,7 @@ A setup never keeps state. "Once per symbol per session" is enforced by the stor
 here a trigger fires only on the bar that first satisfies its rule (the prior bar did not), so
 a setup does not repeat on every following minute."""
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -18,7 +18,6 @@ from mytrader.engine.indicators import (
     opening_range,
     prior_day_levels,
     relative_volume,
-    session_vwap,
 )
 from mytrader.models import Bar
 from mytrader.portfolio.calendar import session_close
@@ -35,6 +34,8 @@ BASE_MIN_VOLUME_MULT = Decimal("1.5")
 RVOL_MIN_SESSIONS = 5  # fewer prior sessions than this and rvol is unknown
 RVOL_MAX_SESSIONS = 20
 ATR_PERIOD = 14
+MINUTE = timedelta(minutes=1)
+FRESH = timedelta(minutes=2)  # the last visible bar may be at most this old
 
 # Prior sessions' cumulative volume by minute, from the SAME feed as the 1-minute bars (IEX with
 # IEX, SIP with SIP; mixing feeds makes rvol meaningless). Outer key: the session date. Inner key:
@@ -45,15 +46,21 @@ VolumeHistory = Mapping[date, Mapping[int, int]]
 
 @dataclass(frozen=True)
 class MarketContext:
+    """Everything a setup may look at. `vwaps` and `rvols` hold one value per bar of `bars_1m`
+    (same order), each computed from the bars up to and including that bar; `vwap` and `rvol` are
+    the latest of those, kept for display. Setups read the per-bar lists, so they can ask whether
+    an earlier bar already satisfied a rule."""
+
     symbol: str
     now: datetime
-    bars_1m: list[Bar]  # today's regular-session bars; setups ignore any after `now`
+    bars_1m: list[Bar]  # today's regular-session bars
     daily: list[Bar]  # completed daily bars, oldest first
     prior: DayLevels | None  # high/low/close of the last session before today
-    vwap: Decimal | None  # session VWAP as of `now`
-    rvol: Decimal | None  # relative volume as of `now`; None with too little history
+    vwap: Decimal | None
+    rvol: Decimal | None  # None with too little history
     atr: Decimal | None  # daily ATR(14)
-    prior_rvol: Decimal | None = None  # rvol as of the bar before the latest one
+    vwaps: list[Decimal | None] = field(default_factory=list)
+    rvols: list[Decimal | None] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -71,15 +78,58 @@ def _minute_offset(ts: datetime) -> int:
     return (t.hour * 60 + t.minute) - (OPEN.hour * 60 + OPEN.minute)
 
 
-def _session_bars(bars: list[Bar], now: datetime) -> list[Bar]:
-    """Today's (in New York) regular-session bars at or before `now`, oldest first."""
+def _visible_indices(bars: list[Bar], now: datetime) -> list[int]:
+    """Indices of today's (New York) regular-session bars that are finished at `now`.
+
+    Bars are stamped with the minute's start, so a bar is finished once ts + 1 minute <= now; the
+    bar stamped `now` is still open and invisible. On a half day nothing at or after the early
+    close counts."""
     today = now.astimezone(NY).date()
-    out = []
-    for b in bars:
+    end = session_close(today)
+    if end is None:
+        return []
+    keep = []
+    for i, b in enumerate(bars):
         t = b.ts.astimezone(NY)
-        if b.ts <= now and t.date() == today and OPEN <= t.time() < CLOSE:
-            out.append(b)
-    return sorted(out, key=lambda b: b.ts)
+        if (b.ts + MINUTE <= now and t.date() == today and OPEN <= t.time() < CLOSE
+                and b.ts < end):
+            keep.append(i)
+    return sorted(keep, key=lambda i: bars[i].ts)
+
+
+def cumulative_vwaps(bars: list[Bar]) -> list[Decimal | None]:
+    """Session VWAP after each bar, in one pass (same maths as session_vwap)."""
+    num, vol, out = Decimal(0), 0, []
+    for b in bars:
+        if b.volume > 0:
+            num += (b.high + b.low + b.close) / 3 * b.volume
+            vol += b.volume
+        out.append(num / vol if vol else None)
+    return out
+
+
+def cumulative_rvols(bars: list[Bar], today: date, history: VolumeHistory) -> list[Decimal | None]:
+    """Relative volume after each bar against sessions before `today`, in one pass."""
+    days = sorted((d for d in history if d < today), reverse=True)[:RVOL_MAX_SESSIONS]
+    out, cum = [], 0
+    for b in bars:
+        cum += b.volume
+        minute = _minute_offset(b.ts)
+        same_minute = [history[d][minute] for d in days if minute in history[d]]
+        out.append(relative_volume(cum, same_minute) if len(same_minute) >= RVOL_MIN_SESSIONS else None)
+    return out
+
+
+def _view(ctx: MarketContext):
+    """(bars, vwaps, rvols) of the visible bars, or None when the lists don't line up or the last
+    visible bar is more than 2 minutes older than `now`."""
+    n = len(ctx.bars_1m)
+    if len(ctx.vwaps) != n or len(ctx.rvols) != n:
+        return None
+    idx = _visible_indices(ctx.bars_1m, ctx.now)
+    if not idx or ctx.now - ctx.bars_1m[idx[-1]].ts > FRESH:
+        return None
+    return ([ctx.bars_1m[i] for i in idx], [ctx.vwaps[i] for i in idx], [ctx.rvols[i] for i in idx])
 
 
 def _completed_daily(daily: list[Bar], now: datetime) -> list[Bar]:
@@ -97,20 +147,6 @@ def _completed_daily(daily: list[Bar], now: datetime) -> list[Bar]:
     return sorted(out, key=lambda b: b.ts)
 
 
-def _rvol(bars: list[Bar], now: datetime, history: VolumeHistory) -> Decimal | None:
-    """Relative volume as of the last of `bars` (today's), against sessions before today."""
-    if not bars:
-        return None
-    today = now.astimezone(NY).date()
-    minute = _minute_offset(bars[-1].ts)
-    today_cum = sum(b.volume for b in bars if _minute_offset(b.ts) <= minute)
-    days = sorted((d for d in history if d < today), reverse=True)[:RVOL_MAX_SESSIONS]
-    same_minute = [history[d][minute] for d in days if minute in history[d]]
-    if len(same_minute) < RVOL_MIN_SESSIONS:
-        return None
-    return relative_volume(today_cum, same_minute)
-
-
 def build_context(
     symbol: str,
     now: datetime,
@@ -120,55 +156,62 @@ def build_context(
 ) -> MarketContext:
     """The single builder for live scanning and the backtester, so neither can see the future.
 
-    Drops every 1-minute bar after `now` and anything outside today's regular session, keeps only
-    completed daily bars (today's only once the session has closed), and computes prior-day
-    levels, VWAP, daily ATR and relative volume from what remains."""
-    bars = _session_bars(bars_1m, now)
+    The `now` contract: 1-minute bars are stamped with the minute's start, so a bar is only known
+    once its minute has ended. Pass `now` as the time the decision is made: live, the current
+    clock; in a replay, the END time of the latest bar being replayed (bar ts + 1 minute). A bar
+    stamped `now` is still open and is dropped. Daily-bar setups need `now` at or after the
+    session close, when today's daily bar is complete.
+
+    Drops every 1-minute bar not yet finished at `now`, anything outside today's regular session
+    (bounded by the early close on half days), and any daily bar not completed (today's only once
+    the session has closed). Prior-day levels, daily ATR and the per-bar VWAP and relative volume
+    are computed from what remains, in one cumulative pass."""
+    all_bars = list(bars_1m)
+    bars = [all_bars[i] for i in _visible_indices(all_bars, now)]
     done = _completed_daily(daily, now)
     today = now.astimezone(NY).date()
     before_today = [b for b in done if b.ts.astimezone(NY).date() < today]
+    vwaps = cumulative_vwaps(bars)
+    rvols = cumulative_rvols(bars, today, volume_history)
     return MarketContext(
         symbol=symbol,
         now=now,
         bars_1m=bars,
         daily=done,
         prior=prior_day_levels(before_today),
-        vwap=session_vwap(bars),
-        rvol=_rvol(bars, now, volume_history),
+        vwap=vwaps[-1] if vwaps else None,
+        rvol=rvols[-1] if rvols else None,
         atr=atr(done, ATR_PERIOD),
-        prior_rvol=_rvol(bars[:-1], now, volume_history),
+        vwaps=vwaps,
+        rvols=rvols,
     )
-
-
-def _running_vwaps(bars: list[Bar]) -> list[Decimal | None]:
-    return [session_vwap(bars[: i + 1]) for i in range(len(bars))]
 
 
 # --- opening range breakout -------------------------------------------------------------
 
 
-def _orb_passes(bars: list[Bar], vwap, rvol, rng, side: str) -> bool:
-    """Does the last of `bars` close beyond the range, on the right side of VWAP, with volume?"""
-    if not bars or vwap is None or rvol is None or rvol < ORB_MIN_RVOL:
+def _orb_ok(bar: Bar, vwap, rvol, rng, side: str, start: datetime) -> bool:
+    """Is this bar past the 15-minute range, beyond it, on the right side of VWAP, on volume?"""
+    if bar.ts < start + timedelta(minutes=ORB_MINUTES) or vwap is None:
         return False
-    close = bars[-1].close
+    if rvol is None or rvol < ORB_MIN_RVOL:
+        return False
     high, low = rng
-    return close > high and close > vwap if side == "long" else close < low and close < vwap
+    return bar.close > high and bar.close > vwap if side == "long" else bar.close < low and bar.close < vwap
 
 
 def _orb(ctx: MarketContext, side: str) -> Trigger | None:
-    bars = _session_bars(ctx.bars_1m, ctx.now)
+    view = _view(ctx)
+    if view is None:
+        return None
+    bars, vwaps, rvols = view
     rng = opening_range(bars, ORB_MINUTES)
     if rng is None:
         return None
     start = bars[0].ts.astimezone(NY).replace(hour=OPEN.hour, minute=OPEN.minute, second=0, microsecond=0)
-    if bars[-1].ts < start + timedelta(minutes=ORB_MINUTES):
-        return None  # the latest bar is still inside the range
-    prior_vwap = session_vwap(bars[:-1])
-    if not _orb_passes(bars, ctx.vwap, ctx.rvol, rng, side):
-        return None
-    if _orb_passes(bars[:-1], prior_vwap, ctx.prior_rvol, rng, side):
-        return None  # the previous bar already broke out
+    ok = [_orb_ok(b, v, r, rng, side, start) for b, v, r in zip(bars, vwaps, rvols)]
+    if not ok[-1] or any(ok[:-1]):
+        return None  # not satisfied now, or an earlier bar today already was
     high, low = rng
     long = side == "long"
     return Trigger(
@@ -176,7 +219,7 @@ def _orb(ctx: MarketContext, side: str) -> Trigger | None:
         level=high if long else low, stop_ref=(high + low) / 2,
         reasons=[
             f"Closed {'above' if long else 'below'} the 15-minute opening range",
-            f"Relative volume {ctx.rvol:.1f}x, at least {ORB_MIN_RVOL}x",
+            f"Relative volume {rvols[-1]:.1f}x, at least {ORB_MIN_RVOL}x",
             f"Price {'above' if long else 'below'} VWAP",
         ],
     )
@@ -193,40 +236,45 @@ def orb_short(ctx: MarketContext) -> Trigger | None:
 # --- VWAP reclaim / loss ----------------------------------------------------------------
 
 
-def _vwap_passes(bars: list[Bar], vwaps: list[Decimal | None], rvol, side: str) -> bool:
-    """At least 3 of the last 10 bars closed on the other side of VWAP, then the last 2 closed across it."""
-    if len(bars) < VWAP_CONFIRM_BARS or rvol is None or rvol < VWAP_MIN_RVOL:
-        return False
-    window = list(zip(bars, vwaps))[-VWAP_LOOKBACK:]
-    if any(v is None for _, v in window):
+def _vwap_ok(bars: list[Bar], vwaps, rvols, i: int, side: str) -> bool:
+    """Bars i-1 and i closed across VWAP, and at least 3 of the up-to-10 bars before them closed
+    on the other side, with rvol at bar i of at least 1.2."""
+    if i < VWAP_CONFIRM_BARS or rvols[i] is None or rvols[i] < VWAP_MIN_RVOL:
         return False
     long = side == "long"
-    across = lambda b, v: b.close > v if long else b.close < v  # noqa: E731
-    other = lambda b, v: b.close < v if long else b.close > v  # noqa: E731
-    if not all(across(b, v) for b, v in window[-VWAP_CONFIRM_BARS:]):
+    confirm = range(i - VWAP_CONFIRM_BARS + 1, i + 1)
+    if any(vwaps[k] is None for k in confirm):
         return False
-    return sum(1 for b, v in window if other(b, v)) >= VWAP_MIN_OTHER_SIDE
+    if not all((bars[k].close > vwaps[k]) if long else (bars[k].close < vwaps[k]) for k in confirm):
+        return False
+    first = i - VWAP_CONFIRM_BARS
+    before = range(max(0, first - VWAP_LOOKBACK + 1), first + 1)
+    other = sum(
+        1 for k in before
+        if vwaps[k] is not None and ((bars[k].close < vwaps[k]) if long else (bars[k].close > vwaps[k]))
+    )
+    return other >= VWAP_MIN_OTHER_SIDE
 
 
 def _vwap_cross(ctx: MarketContext, side: str) -> Trigger | None:
-    bars = _session_bars(ctx.bars_1m, ctx.now)
-    if not bars or ctx.vwap is None:
+    view = _view(ctx)
+    if view is None:
         return None
-    vwaps = _running_vwaps(bars)
-    vwaps[-1] = ctx.vwap
-    if not _vwap_passes(bars, vwaps, ctx.rvol, side):
+    bars, vwaps, rvols = view
+    last = len(bars) - 1
+    if not _vwap_ok(bars, vwaps, rvols, last, side):
         return None
-    if _vwap_passes(bars[:-1], vwaps[:-1], ctx.prior_rvol, side):
-        return None  # already confirmed on the previous bar
+    if any(_vwap_ok(bars, vwaps, rvols, i, side) for i in range(last)):
+        return None  # already confirmed earlier today
     long = side == "long"
     return Trigger(
         setup="vwap_reclaim_long" if long else "vwap_loss_short",
-        style="intraday", side=side, level=ctx.vwap, stop_ref=ctx.vwap,
+        style="intraday", side=side, level=vwaps[-1], stop_ref=vwaps[-1],
         reasons=[
-            f"Spent at least {VWAP_MIN_OTHER_SIDE} of the last {VWAP_LOOKBACK} bars "
+            f"Spent at least {VWAP_MIN_OTHER_SIDE} of the prior {VWAP_LOOKBACK} bars "
             f"{'below' if long else 'above'} VWAP",
             f"Two straight closes {'above' if long else 'below'} VWAP",
-            f"Relative volume {ctx.rvol:.1f}x, at least {VWAP_MIN_RVOL}x",
+            f"Relative volume {rvols[-1]:.1f}x, at least {VWAP_MIN_RVOL}x",
         ],
     )
 
