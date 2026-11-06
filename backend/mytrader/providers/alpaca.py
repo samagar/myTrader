@@ -7,15 +7,22 @@ work; the SIP stream is refused. So recent history falls back to IEX.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
-import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from mytrader.models import Bar, Quote
 from mytrader.providers.base import ProviderError
+
+log = logging.getLogger(__name__)
+NY = ZoneInfo("America/New_York")
+# Library log text that means the stream can never work with these keys/plan.
+_FATAL_STREAM_TEXT = ("auth failed", "failed to authenticate", "forbidden", "not authenticated",
+                      "insufficient subscription")
 
 # Alpaca refuses SIP data newer than 15 minutes on the free plan; keep a 1 minute margin.
 SIP_RECENT_CUTOFF = timedelta(minutes=16)
@@ -68,6 +75,10 @@ def _timeframe(text: str):
     return TimeFrame(int(m.group(1)), unit)
 
 
+class FatalProviderError(ProviderError):
+    """Keys or plan rejected: retrying will not help."""
+
+
 def _wrap(exc: Exception) -> ProviderError:
     """Turn an alpaca-py failure into a ProviderError that never contains key material."""
     if isinstance(exc, ProviderError):
@@ -76,8 +87,8 @@ def _wrap(exc: Exception) -> ProviderError:
     if status in (401, 403):
         text = str(exc).lower()
         if "subscription" in text:
-            return ProviderError(f"Alpaca data request refused by your plan (HTTP {status}).")
-        return ProviderError(
+            return FatalProviderError(f"Alpaca data request refused by your plan (HTTP {status}).")
+        return FatalProviderError(
             f"Alpaca rejected the API keys (HTTP {status}). Check ALPACA_API_KEY and "
             "ALPACA_API_SECRET in .env."
         )
@@ -133,12 +144,28 @@ class AlpacaProvider:
         req = StockSnapshotRequest(symbol_or_symbols=list(symbols), feed=DataFeed.IEX)
         snaps = await self._call(self._data().get_stock_snapshot, req)
         out: dict[str, Quote] = {}
+        today_ny = self._clock().astimezone(NY).date()
         for sym, snap in snaps.items():
-            trade, prev = snap.latest_trade, snap.previous_daily_bar
-            if trade is None or prev is None:
-                continue  # no usable data: absent, not an error
-            out[sym] = Quote(sym, _dec(trade.price), _dec(prev.close), _utc(trade.timestamp))
+            trade = getattr(snap, "latest_trade", None)
+            prior = self._prior_close(snap, today_ny)
+            if trade is None or prior is None:
+                log.warning("Alpaca returned an incomplete snapshot for %s; skipping it", sym)
+                continue
+            out[sym] = Quote(sym, _dec(trade.price), prior, _utc(trade.timestamp))
         return out
+
+    @staticmethod
+    def _prior_close(snap: Any, today_ny) -> Decimal | None:
+        """daily_bar is the latest daily bar. If it is from an earlier New York date (pre-market,
+        weekend, holiday) it is the last completed session, so its close is the prior close;
+        if it is today's, the prior close is previous_daily_bar's."""
+        daily = getattr(snap, "daily_bar", None)
+        prev = getattr(snap, "previous_daily_bar", None)
+        if daily is not None and _utc(daily.timestamp).astimezone(NY).date() < today_ny:
+            return _dec(daily.close)
+        if prev is not None:
+            return _dec(prev.close)
+        return None
 
     # --- bars -------------------------------------------------------------------------
     def _fetch(self, symbols: list[str], timeframe: str, start: datetime, end: datetime, feed: str):
@@ -203,9 +230,34 @@ class AlpacaProvider:
             q = Quote(trade.symbol, _dec(trade.price), pc, _utc(trade.timestamp))
             loop.call_soon_threadsafe(queue.put_nowait, q)
 
+        class _Watch(logging.Handler):
+            """alpaca-py retries auth/plan failures internally and only logs them."""
+
+            def __init__(self) -> None:
+                super().__init__(logging.WARNING)
+                self.fatal: str | None = None
+
+            def emit(self, record: logging.LogRecord) -> None:
+                msg = record.getMessage().lower()
+                if self.fatal is None and any(t in msg for t in _FATAL_STREAM_TEXT):
+                    self.fatal = (
+                        "Alpaca stream refused: "
+                        + ("plan does not permit this feed" if "subscription" in msg
+                           else "API keys rejected")
+                    )
+                    stream = state["stream"]
+                    if stream is not None:
+                        try:
+                            stream.stop()
+                        except Exception:  # noqa: BLE001
+                            pass
+
         async def supervise() -> None:
             delays = backoff_delays()
             while True:
+                watch = _Watch()
+                alog = logging.getLogger("alpaca")
+                alog.addHandler(watch)
                 try:
                     snaps = await self.get_quotes(symbols)
                     prior.update({s: q.prior_close for s, q in snaps.items()})
@@ -213,10 +265,18 @@ class AlpacaProvider:
                     state["stream"] = stream
                     stream.subscribe_trades(handler, *symbols)
                     await asyncio.to_thread(stream.run)
+                    reason = "stream ended unexpectedly"
                 except asyncio.CancelledError:
                     raise
-                except Exception:  # noqa: BLE001 - reconnect on any failure
-                    pass
+                except FatalProviderError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - message only, never keys
+                    reason = f"{type(exc).__name__}: {str(exc)[:120]}"
+                finally:
+                    alog.removeHandler(watch)
+                if watch.fatal:
+                    raise FatalProviderError(watch.fatal)
+                log.warning("Alpaca stream down (%s); reconnecting", reason)
                 if state["got_data"]:
                     delays, state["got_data"] = backoff_delays(), False
                 await self._sleep(next(delays))

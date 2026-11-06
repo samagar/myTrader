@@ -22,10 +22,14 @@ def _u(ts):
     return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 
-def _snap(price, prior):
+def _snap(price, prior, daily_ts=None, daily_close=None):
+    """Both bars set. Default: today's session is open (daily_bar dated today)."""
+    daily_ts = daily_ts or NOW
     return SimpleNamespace(
         latest_trade=SimpleNamespace(price=price, timestamp=NOW),
-        previous_daily_bar=SimpleNamespace(close=prior),
+        daily_bar=SimpleNamespace(close=daily_close if daily_close is not None else price,
+                                  timestamp=daily_ts),
+        previous_daily_bar=SimpleNamespace(close=prior, timestamp=daily_ts - timedelta(days=1)),
     )
 
 
@@ -186,3 +190,162 @@ async def test_stream_reconnects_with_backoff_then_yields_quotes():
     await it.aclose()
     assert sleeps[:2] == [1, 2]
     assert q.symbol == "SPY" and q.price == Decimal("511.0") and q.prior_close == Decimal("509.1")
+
+
+def _quote_with(snap, now=NOW):
+    p = AlpacaProvider("k", "s", "sip", client=FakeData(snapshots={"SPY": snap}), clock=lambda: now)
+    return asyncio.run(p.get_quotes(["SPY"]))["SPY"]
+
+
+def test_prior_close_in_session_uses_previous_daily_bar():
+    # Thu 2026-11-05 10:00 ET; daily_bar is today's.
+    snap = _snap(512, 509, daily_ts=datetime(2026, 11, 5, 5, 0, tzinfo=timezone.utc), daily_close=511)
+    assert _quote_with(snap).prior_close == Decimal("509")
+
+
+def test_prior_close_pre_market_uses_daily_bar_close():
+    now = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)  # 07:00 ET, before the open
+    snap = _snap(512, 508, daily_ts=datetime(2026, 11, 4, 5, 0, tzinfo=timezone.utc), daily_close=511)
+    assert _quote_with(snap, now).prior_close == Decimal("511")
+
+
+def test_prior_close_on_weekend_uses_friday_close():
+    now = datetime(2026, 11, 7, 17, 0, tzinfo=timezone.utc)  # Saturday
+    snap = _snap(512, 508, daily_ts=datetime(2026, 11, 6, 5, 0, tzinfo=timezone.utc), daily_close=511)
+    assert _quote_with(snap, now).prior_close == Decimal("511")
+
+
+async def test_incomplete_snapshot_is_skipped_with_warning(caplog):
+    broken = SimpleNamespace(latest_trade=None, daily_bar=None, previous_daily_bar=None)
+    data = FakeData(snapshots={"SPY": _snap(512, 509), "AAPL": broken})
+    with caplog.at_level("WARNING", logger="mytrader.providers.alpaca"):
+        out = await make(data).get_quotes(["SPY", "AAPL", "ZZZZ"])
+    assert set(out) == {"SPY"}
+    assert any("AAPL" in r.getMessage() for r in caplog.records)
+    assert not any("ZZZZ" in r.getMessage() for r in caplog.records)
+
+
+async def test_stream_bad_keys_raise_out_of_stream():
+    from alpaca.common.exceptions import APIError
+
+    resp = SimpleNamespace(status_code=401, text="")
+    err = APIError('{"message": "x"}', SimpleNamespace(response=resp))
+    p = AlpacaProvider("K", "S", "sip", client=FakeData(error=err), clock=lambda: NOW,
+                       stream_factory=lambda: None, sleep=lambda d: asyncio.sleep(0))
+    with pytest.raises(ProviderError, match="rejected"):
+        await asyncio.wait_for(p.stream_quotes(["SPY"]).__anext__(), 5)
+
+
+async def test_stream_library_auth_failure_stops_stream_and_raises():
+    import logging, threading
+
+    class AuthFailStream:
+        def __init__(self):
+            self.stopped = threading.Event()
+
+        def subscribe_trades(self, handler, *symbols):
+            pass
+
+        def run(self):
+            logging.getLogger("alpaca").error("error during websocket communication: auth failed")
+            self.stopped.wait(5)
+
+        def stop(self):
+            self.stopped.set()
+
+    fs = AuthFailStream()
+    data = FakeData(snapshots={"SPY": _snap(512, 509)})
+    p = AlpacaProvider("K", "S", "sip", client=data, clock=lambda: NOW, stream_factory=lambda: fs)
+    with pytest.raises(ProviderError, match="keys rejected"):
+        await asyncio.wait_for(p.stream_quotes(["SPY"]).__anext__(), 5)
+    assert fs.stopped.is_set()
+
+
+async def test_stream_insufficient_subscription_raises():
+    import logging
+
+    class NoPlan:
+        def subscribe_trades(self, handler, *symbols):
+            pass
+
+        def run(self):
+            logging.getLogger("alpaca").error("error during websocket communication: insufficient subscription")
+
+        def stop(self):
+            pass
+
+    data = FakeData(snapshots={"SPY": _snap(512, 509)})
+    p = AlpacaProvider("K", "S", "sip", client=data, clock=lambda: NOW, stream_factory=lambda: NoPlan())
+    with pytest.raises(ProviderError, match="plan"):
+        await asyncio.wait_for(p.stream_quotes(["SPY"]).__anext__(), 5)
+
+
+async def test_unexpected_return_of_run_backs_off_and_retries():
+    sleeps, runs = [], []
+
+    async def fake_sleep(d):
+        sleeps.append(d)
+
+    class Returns:
+        def subscribe_trades(self, handler, *symbols):
+            pass
+
+        def run(self):
+            runs.append(1)
+
+        def stop(self):
+            pass
+
+    data = FakeData(snapshots={"SPY": _snap(512, 509)})
+    p = AlpacaProvider("K", "S", "sip", client=data, clock=lambda: NOW,
+                       stream_factory=lambda: Returns(), sleep=fake_sleep)
+    it = p.stream_quotes(["SPY"])
+    t = asyncio.ensure_future(it.__anext__())
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        if len(sleeps) >= 3:
+            break
+    t.cancel()
+    assert sleeps[:3] == [1, 2, 4] and len(runs) >= 3
+
+
+async def test_backoff_resets_after_data_and_stop_called_on_close():
+    sleeps, stopped = [], []
+
+    async def fake_sleep(d):
+        sleeps.append(d)
+        if len(sleeps) > 6:
+            await asyncio.sleep(10)
+
+    n = {"i": 0}
+
+    class S:
+        def __init__(self):
+            n["i"] += 1
+            self.i = n["i"]
+
+        def subscribe_trades(self, handler, *symbols):
+            self.handler = handler
+
+        def run(self):
+            if self.i == 3:  # fails twice, then delivers data, then drops
+                asyncio.run(self.handler(SimpleNamespace(symbol="SPY", price=511.0, timestamp=NOW)))
+            elif self.i > 3:
+                import time
+                time.sleep(0.05)
+
+        def stop(self):
+            stopped.append(self.i)
+
+    data = FakeData(snapshots={"SPY": _snap(512, 509)})
+    p = AlpacaProvider("K", "S", "sip", client=data, clock=lambda: NOW,
+                       stream_factory=lambda: S(), sleep=fake_sleep)
+    it = p.stream_quotes(["SPY"])
+    await asyncio.wait_for(it.__anext__(), 5)
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        if len(sleeps) >= 4:
+            break
+    assert sleeps[:4] == [1, 2, 1, 2]  # reset to 1 after the data-bearing run
+    await it.aclose()
+    assert stopped
