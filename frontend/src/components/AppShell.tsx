@@ -1,0 +1,108 @@
+import { useEffect, useState } from "react";
+import type { LiveState, StatusView } from "../api/types";
+
+const TABS = [
+  { id: "home", label: "Home" },
+  { id: "portfolio", label: "Portfolio" },
+  { id: "settings", label: "Settings" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+function tabFromHash(): TabId {
+  const id = window.location.hash.replace(/^#/, "");
+  return TABS.find((t) => t.id === id)?.id ?? "home";
+}
+
+type Tone = "ok" | "warn" | "bad";
+
+function sourcePill(connected: boolean, status: StatusView | null): { text: string; tone: Tone } {
+  if (!connected) return { text: "Offline", tone: "bad" };
+  if (!status) return { text: "Waiting for data", tone: "warn" };
+  const states = Object.values(status.sources);
+  if (states.some((s) => s.state === "reauth")) return { text: "Robinhood needs reconnecting", tone: "bad" };
+  const down = states.filter((s) => s.state === "down").length;
+  if (down > 0) return { text: `${down} ${down === 1 ? "source" : "sources"} down`, tone: "warn" };
+  if (states.length === 0) return { text: "Waiting for data", tone: "warn" };
+  return { text: "All sources live", tone: "ok" };
+}
+
+function Banners({ live }: { live: LiveState }) {
+  const { connected, portfolio, status } = live;
+  const reauth =
+    connected && status && (status.robinhood_paused || status.sources.robinhood?.state === "reauth");
+  const stale = !connected || portfolio?.is_stale === true;
+  return (
+    <>
+      {reauth && status && (
+        <div className="banner reauth" role="alert">
+          <strong>Reconnect Robinhood.</strong> The session has expired, so account numbers are paused. Run{" "}
+          <code>{status.reconnect_command}</code> in a terminal, then check back here.
+        </div>
+      )}
+      {stale && (
+        <div className="banner" role="status">
+          <strong>{connected ? "Data is out of date." : "Connection lost."}</strong>{" "}
+          {connected
+            ? "Portfolio numbers have not refreshed recently."
+            : "Showing the last numbers received, which may be out of date. Retrying."}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Page({ tab }: { tab: TabId }) {
+  const title = TABS.find((t) => t.id === tab)!.label;
+  return (
+    <main className="page" id="main">
+      <h1>{title}</h1>
+      <div className="placeholder">This page is coming soon.</div>
+    </main>
+  );
+}
+
+export function AppShell({ live }: { live: LiveState }) {
+  const [tab, setTab] = useState<TabId>(tabFromHash);
+
+  useEffect(() => {
+    const onHash = () => setTab(tabFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const select = (id: TabId) => {
+    window.location.hash = id;
+    setTab(id);
+  };
+  const pill = sourcePill(live.connected, live.status);
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <span className="brand">myTrader</span>
+        <div className="topbar-right">
+          {live.status?.demo && <span className="pill demo">Demo data</span>}
+          <span className="pill" data-tone={pill.tone} data-testid="source-pill">
+            <span className="dot" aria-hidden="true" />
+            {pill.text}
+          </span>
+        </div>
+      </header>
+      <nav className="tabs" aria-label="Main">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className="tab"
+            aria-current={tab === t.id ? "page" : undefined}
+            onClick={() => select(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+      <Banners live={live} />
+      <Page tab={tab} />
+    </div>
+  );
+}

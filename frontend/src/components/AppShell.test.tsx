@@ -1,0 +1,85 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { LiveState, StatusView } from "../api/types";
+import { AppShell } from "./AppShell";
+
+const status = (robinhood: "live" | "down" | "reauth" = "live"): StatusView => ({
+  sources: {
+    alpaca: { state: "live", last_ok: null, detail: null },
+    robinhood: { state: robinhood, last_ok: null, detail: null },
+  },
+  jobs: {},
+  stream: { state: "running", detail: null },
+  market_open: true,
+  robinhood_paused: robinhood === "reauth",
+  reconnect_command: "python -m mytrader.robinhood_login",
+  demo: false,
+});
+
+const live = (over: Partial<LiveState> = {}): LiveState => ({
+  portfolio: { is_stale: false } as LiveState["portfolio"],
+  goals: null,
+  regime: null,
+  status: status(),
+  connected: true,
+  ...over,
+});
+
+beforeEach(() => {
+  window.location.hash = "";
+});
+
+describe("AppShell", () => {
+  test("nav has Home, Portfolio and Settings only", () => {
+    render(<AppShell live={live()} />);
+    const nav = screen.getByRole("navigation", { name: /main/i });
+    const names = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
+    expect(names).toEqual(["Home", "Portfolio", "Settings"]);
+  });
+
+  test("tabs switch the page and mark the current one", () => {
+    render(<AppShell live={live()} />);
+    expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(window.location.hash).toBe("#settings");
+  });
+
+  test("starts on the tab named in the hash", () => {
+    window.location.hash = "#portfolio";
+    render(<AppShell live={live()} />);
+    expect(screen.getByRole("heading", { name: "Portfolio" })).toBeInTheDocument();
+  });
+
+  test("no banner when connected and fresh", () => {
+    render(<AppShell live={live()} />);
+    expect(screen.queryByRole("status", { name: /out of date/i })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("stale banner when the portfolio is stale", () => {
+    render(<AppShell live={live({ portfolio: { is_stale: true } as LiveState["portfolio"] })} />);
+    expect(screen.getByText(/out of date/i)).toBeInTheDocument();
+  });
+
+  test("stale banner when disconnected, and the pill says offline", () => {
+    render(<AppShell live={live({ connected: false })} />);
+    expect(screen.getByText(/connection lost/i)).toBeInTheDocument();
+    expect(screen.getByText(/offline/i)).toBeInTheDocument();
+  });
+
+  test("reconnect banner with the command when robinhood needs reauth", () => {
+    render(<AppShell live={live({ status: status("reauth") })} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/reconnect robinhood/i);
+    expect(alert).toHaveTextContent("python -m mytrader.robinhood_login");
+  });
+
+  test("pill summarises the sources", () => {
+    const { rerender } = render(<AppShell live={live()} />);
+    expect(screen.getByTestId("source-pill")).toHaveTextContent(/all sources live/i);
+    rerender(<AppShell live={live({ status: status("down") })} />);
+    expect(screen.getByTestId("source-pill")).toHaveTextContent(/1 source down/i);
+  });
+});

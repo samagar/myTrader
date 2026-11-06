@@ -1,0 +1,17 @@
+:root {
+  --ground: #0b0e13;
+  --card: #12171f;
+  --raised: #1a212c;
+  --border: #1e2530;
+  --text: #f2f5f9;
+  --muted: #8fa3bd;
+  --up: #3ddc97;
+  --down: #ff8a7a;
+  --warning: #f5b84b;
+  --accent: #6ea8fe;
+
+  --font-text: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --radius: 12px;
+  --gutter: 16px;
+}
