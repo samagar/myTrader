@@ -131,6 +131,11 @@ class SignalStore:
         except IntegrityError:
             return None
 
+    def get(self, signal_id: int) -> Signal | None:
+        with session_scope(self._engine) as session:
+            row = session.get(SignalRow, signal_id)
+            return None if row is None else _to_signal(row)
+
     def open(self) -> list[Signal]:
         with session_scope(self._engine) as session:
             rows = session.scalars(select(SignalRow).where(SignalRow.state == "open").order_by(SignalRow.id))

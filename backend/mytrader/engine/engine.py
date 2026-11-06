@@ -60,6 +60,8 @@ class SignalEngine:
         self._db, self._clock = db, clock
         self._goals, self._notify, self._opinion = goals, notify, opinion
         self._reviews: set[asyncio.Task] = set()
+        self.stats: dict[str, dict] = {}  # latest change and rvol per in-play symbol
+        self._bars: dict[str, list[Bar]] = {}
         Base.metadata.create_all(db, tables=[SetupStatsRow.__table__])
         self._curves: dict[str, dict[date, dict[int, int]]] = {}
         self._curves_day: date | None = None
@@ -160,6 +162,7 @@ class SignalEngine:
         day = now.astimezone(NY).date()
         session_open = xnys().session_open(day.isoformat()).to_pydatetime()
         bars = await self._fetch(self._intraday, symbols, "1Min", session_open, now)
+        self._bars = bars
         self.resolve_bars(bars)
         equity, setups = self._equity(), self._usable(INTRADAY)
         guard = self.guard(now)
@@ -174,6 +177,7 @@ class SignalEngine:
             try:
                 ctx = build_context(symbol, now, bars.get(symbol, []), daily.get(symbol, [])[-DAILY_WINDOW:],
                                     self._curves.get(symbol, {}))
+                self._note(ctx)
                 made += await self._evaluate(symbol, ctx, setups, equity, spy, floor)
             except Exception as exc:  # noqa: BLE001 - one symbol must not end the scan
                 log.warning("Scan failed for %s: %s", symbol, type(exc).__name__)
@@ -208,6 +212,19 @@ class SignalEngine:
 
     def _equity_after_close(self) -> Decimal | None:
         return self._portfolio.view().equity
+
+    def _note(self, ctx) -> None:
+        change = None
+        if ctx.bars_1m and ctx.prior is not None and ctx.prior.close:
+            change = (ctx.bars_1m[-1].close / ctx.prior.close - 1) * 100
+        self.stats[ctx.symbol] = {"change_pct": change, "rvol": ctx.rvol}
+
+    async def chart_bars(self, signal: Signal, now: datetime) -> list[Bar]:
+        """Today's minutes for an intraday signal, recent days for a swing one."""
+        if signal.style == "intraday":
+            return self._bars.get(signal.symbol, [])
+        bars = await self._fetch(self._daily, [signal.symbol], "1Day", now - timedelta(days=DAILY_DAYS), now)
+        return bars.get(signal.symbol, [])
 
     def _review(self, signal: Signal, ctx) -> None:
         """Ask for a second opinion beside the scan, so a slow answer can't delay it."""

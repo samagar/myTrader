@@ -3,12 +3,14 @@ from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from mytrader.api.serialize import to_json
 from mytrader.config import SettingsRejected, public_settings
 from mytrader.container import Container
 from mytrader.db import session_scope
+from mytrader.engine.signals import Signal
 from mytrader.portfolio.calendar import NY
 from mytrader.portfolio.tables import DailyBaseline
 
@@ -69,6 +71,63 @@ async def equity_history(
             .order_by(DailyBaseline.day)
         ).all()
     return [{"day": day.isoformat(), "equity": str(equity)} for day, equity in rows]
+
+
+class Action(BaseModel):
+    action: Literal["taken", "skipped"]
+
+
+def _signal(container: Container, signal_id: int) -> Signal:
+    signal = container.signals.get(signal_id)
+    if signal is None:
+        raise HTTPException(404, detail="No such signal.")
+    return signal
+
+
+@router.get("/signals")
+async def signals(request: Request, state: Literal["open", "today"] = Query("today")) -> Any:
+    store = _container(request).signals
+    return to_json(store.open() if state == "open" else store.today())
+
+
+@router.get("/signals/{signal_id}/bars")
+async def signal_bars(request: Request, signal_id: int) -> Any:
+    container = _container(request)
+    return to_json(await container.signal_bars(_signal(container, signal_id)))
+
+
+@router.post("/signals/{signal_id}/action")
+async def signal_action(request: Request, signal_id: int, body: Action) -> Any:
+    container = _container(request)
+    _signal(container, signal_id)
+    updated = container.signals.set_action(signal_id, body.action)
+    if updated is None:
+        raise HTTPException(409, detail="This signal has ended.")
+    await container.publish("signals", "guard")
+    return to_json(updated)
+
+
+@router.post("/signals/{signal_id}/opinion")
+async def signal_opinion(request: Request, signal_id: int) -> Any:
+    container = _container(request)
+    opinion = await container.opinion.review(_signal(container, signal_id), {}, auto=False)
+    await container.publish("signals")
+    return {"opinion": to_json(opinion)}
+
+
+@router.get("/guard")
+async def guard(request: Request) -> Any:
+    return to_json(_container(request).guard_view())
+
+
+@router.get("/in-play")
+async def in_play(request: Request) -> Any:
+    return to_json(_container(request).in_play_view())
+
+
+@router.get("/record")
+async def record(request: Request) -> Any:
+    return to_json(_container(request).record_view())
 
 
 @router.get("/settings")

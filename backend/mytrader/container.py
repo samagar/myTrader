@@ -27,9 +27,9 @@ from mytrader.config import (
     save_patch,
     validate_patch,
 )
-from mytrader.db import make_engine, session_scope
+from mytrader.db import Base, make_engine, session_scope
 from mytrader.engine.regime import RegimeService
-from mytrader.models import Quote
+from mytrader.models import Bar, Quote
 from mytrader.portfolio.calendar import NY, is_market_open, sessions_between, xnys
 from mytrader.portfolio.goals import GoalsView, compute_goals, from_rows
 from mytrader.portfolio.service import PortfolioService
@@ -39,9 +39,13 @@ from anthropic import AsyncAnthropic
 
 from mytrader.ai.opinion import SecondOpinion
 from mytrader.engine.bar_cache import BarCache
+from mytrader.engine.guardrails import Guard, evaluate
+from mytrader.engine.setup_stats import SetupStatsRow, is_live_allowed, load_stats
+from mytrader.engine.setups import SETUPS
 from mytrader.engine.engine import SignalEngine
 from mytrader.engine.scanner import Scanner
-from mytrader.engine.signals import SignalStore
+from mytrader.engine.demo_signals import DEMO_IN_PLAY, demo_bars, seed_demo_signals
+from mytrader.engine.signals import Signal, SignalStore
 from mytrader.engine.universe import Universe
 from mytrader.providers.yahoo_facts import YahooFacts
 from mytrader.providers.alpaca import AlpacaProvider
@@ -58,7 +62,7 @@ log = logging.getLogger(__name__)
 BROADCAST_EVERY = 1.0  # seconds; ticks arrive far faster than a screen needs them
 STARTUP_WAIT = 2.0  # seconds to hold startup for the first numbers; a slow source does not block
 HISTORY_DAYS = 45  # covers the current month and a week that began in the one before
-STATE_KINDS = ("portfolio", "goals", "regime", "status")
+STATE_KINDS = ("portfolio", "goals", "regime", "status", "signals", "guard", "in_play")
 DEMO_DAY_PCTS = ("0.8", "-0.3", "1.4", "0.5", "-0.6", "2.1", "0.2")
 
 
@@ -123,6 +127,7 @@ class Container:
         self.throttle = Throttle(BROADCAST_EVERY, self._broadcast_prices)
         self.scheduler = Scheduler(self, clock)
         self.signals = SignalStore(engine, clock)
+        Base.metadata.create_all(engine, tables=[SetupStatsRow.__table__])
         client = AsyncAnthropic(api_key=settings.anthropic_api_key) if settings.anthropic_api_key else None
         self.opinion = SecondOpinion(client, self.ledger, self.signals, settings)
         self.scanner = scanner(self) if scanner else None
@@ -160,6 +165,7 @@ class Container:
         )
         container._scratch = scratch  # removed with the container
         container._seed_demo_history()
+        seed_demo_signals(container.signals, clock(), settings.signals.paper_mode)
         return container
 
     @classmethod
@@ -349,6 +355,9 @@ class Container:
             "goals": self.goals_view,
             "regime": lambda: self.regime.last,
             "status": self.status_view,
+            "signals": self.signals.today,
+            "guard": self.guard_view,
+            "in_play": self.in_play_view,
         }
         return {"type": kind, "data": to_json(getters[kind]())}
 
@@ -356,6 +365,46 @@ class Container:
         return [self.message(kind) for kind in STATE_KINDS]
 
     # --- views ----------------------------------------------------------------------------
+
+    def guard_view(self) -> Guard:
+        return evaluate(self.goals_view(), self.signals, self.clock(), self.settings)
+
+    def in_play_view(self) -> list[dict]:
+        if self.demo:
+            return DEMO_IN_PLAY
+        if self.scanner is None or self.signal_engine is None:
+            return []
+        stats = self.signal_engine.stats
+        return [
+            {"symbol": s, **stats.get(s, {"change_pct": None, "rvol": None})}
+            for s in self.scanner.in_play
+        ]
+
+    async def signal_bars(self, signal: Signal) -> list[Bar]:
+        if self.demo:
+            return demo_bars(signal, self.clock())
+        if self.signal_engine is None:
+            return []
+        return await self.signal_engine.chart_bars(signal, self.clock())
+
+    def record_view(self) -> dict:
+        paused = self.signal_engine.paused_setups() if self.signal_engine else []
+        setups = {
+            name: {
+                "live": is_live_allowed(self.engine, name) and name not in paused,
+                "backtest": load_stats(self.engine, name),
+                "recent": self.signals.record(setup=name),
+            }
+            for name in SETUPS
+        }
+        return {
+            "engine": self.signals.record(),
+            "you": self.signals.record(action="taken"),
+            "sonnet_agreed": self.signals.record(verdict="agree"),
+            "sonnet_disagreed": self.signals.record(verdict="disagree"),
+            "setups": setups,
+            "paused": paused,
+        }
 
     def _today(self) -> date:
         return self.clock().astimezone(NY).date()
