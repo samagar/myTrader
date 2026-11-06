@@ -344,12 +344,8 @@ def main() -> int:
     ap.add_argument("--forget", action="store_true", help="delete stored tokens from the Keychain and exit")
     args = ap.parse_args()
     if args.forget:
-        import keyring
-        for k in ("tokens", "client_info"):
-            try:
-                keyring.delete_password(KEYRING_SERVICE, k)
-            except keyring.errors.PasswordDeleteError:
-                pass
+        from mytrader.providers.robinhood_auth import forget
+        forget()
         print("Stored Robinhood credentials removed from Keychain.")
         return 0
     try:

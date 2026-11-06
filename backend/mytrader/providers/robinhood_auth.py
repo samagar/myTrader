@@ -8,16 +8,18 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import threading
 import time
 import webbrowser
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import parse_qs, urlparse
 
 import httpx2
 import keyring
+from keyring.errors import PasswordDeleteError
 from mcp import ClientSession
 from mcp.client.auth import OAuthClientProvider
 from mcp.client.streamable_http import streamable_http_client
@@ -36,6 +38,7 @@ SERVER_URL = "https://agent.robinhood.com/mcp/trading"
 KEYRING_SERVICE = "mytrader.robinhood.mcp"
 DEFAULT_CALLBACK_PORT = 53682
 RISKY_SCOPE_WORDS = ("trad", "order", "write", "transfer", "internal")  # "trad": trade, trading
+STORED_KEYS = ("tokens", "client_info", "token_expires_at", "oauth_discovery")
 SIGN_IN_NEEDED = "Robinhood sign-in is needed: run python -m mytrader.robinhood_login"
 
 logging.getLogger("mcp.client.auth").setLevel(logging.CRITICAL + 1)  # its logs can carry token material
@@ -45,16 +48,31 @@ def redirect_uri(port: int) -> str:
     return f"http://127.0.0.1:{port}/callback"
 
 
+def forget() -> None:
+    """Remove everything this app keeps in the Keychain, readable or not."""
+    for key in STORED_KEYS:
+        with contextlib.suppress(PasswordDeleteError):
+            keyring.delete_password(KEYRING_SERVICE, key)
+
+
+class Discovery(NamedTuple):
+    """What the SDK discovers at sign-in and needs again to refresh after a restart."""
+
+    auth_server_url: str | None
+    oauth_metadata: OAuthMetadata | None
+    protected_resource_metadata: ProtectedResourceMetadata | None
+
+
 class KeychainTokenStorage:
     """mcp TokenStorage on the OS keychain. In background mode a gap raises AuthExpired."""
 
     def __init__(self, redirect: str, *, background: bool) -> None:
         self._redirect = redirect
-        self._background = background
+        self.background = background
         self.granted_scopes: list[str] | None = None
 
     async def get_tokens(self) -> OAuthToken | None:
-        if not self._background:
+        if not self.background:
             return None  # login always signs in afresh, so an old registration's token can't linger
         try:
             raw = keyring.get_password(KEYRING_SERVICE, "tokens")
@@ -78,23 +96,55 @@ class KeychainTokenStorage:
                 return info
         except Exception:  # its message could echo client material
             pass
-        if self._background:
+        if self.background:
             raise AuthExpired(SIGN_IN_NEEDED)
         return None  # login registers again, for the fixed callback port
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
+        if self.background:
+            raise AuthExpired(SIGN_IN_NEEDED)
         keyring.set_password(KEYRING_SERVICE, "client_info", client_info.model_dump_json(exclude_none=True))
 
     def token_expiry(self) -> float | None:
-        raw = keyring.get_password(KEYRING_SERVICE, "token_expires_at")
-        return float(raw) if raw else None
+        """Background only; login starts afresh and overwrites whatever is stored."""
+        if not self.background:
+            return None
+        try:
+            raw = keyring.get_password(KEYRING_SERVICE, "token_expires_at")
+            expiry = float(raw) if raw else None
+        except Exception:
+            raise AuthExpired(SIGN_IN_NEEDED) from None
+        if expiry is not None and not math.isfinite(expiry):
+            raise AuthExpired(SIGN_IN_NEEDED)
+        return expiry
 
-    def load_discovery(self) -> dict | None:
-        raw = keyring.get_password(KEYRING_SERVICE, "oauth_discovery")
-        return json.loads(raw) if raw else None
+    def load_discovery(self) -> Discovery | None:
+        """Background only, as with token_expiry."""
+        if not self.background:
+            return None
+        try:
+            raw = keyring.get_password(KEYRING_SERVICE, "oauth_discovery")
+            if not raw:
+                return None
+            saved = json.loads(raw)
+            metadata, resource = saved.get("oauth_metadata"), saved.get("protected_resource_metadata")
+            return Discovery(
+                saved.get("auth_server_url"),
+                OAuthMetadata.model_validate(metadata) if metadata else None,
+                ProtectedResourceMetadata.model_validate(resource) if resource else None,
+            )
+        except Exception:
+            raise AuthExpired(SIGN_IN_NEEDED) from None
 
-    def save_discovery(self, discovery: dict) -> None:
-        keyring.set_password(KEYRING_SERVICE, "oauth_discovery", json.dumps(discovery))
+    def save_discovery(self, discovery: Discovery) -> None:
+        auth_server_url, metadata, resource = discovery
+        keyring.set_password(KEYRING_SERVICE, "oauth_discovery", json.dumps({
+            "auth_server_url": auth_server_url,
+            "oauth_metadata": metadata.model_dump(mode="json", exclude_none=True) if metadata else None,
+            "protected_resource_metadata": (
+                resource.model_dump(mode="json", exclude_none=True) if resource else None
+            ),
+        }))
 
 
 class _RestoringOAuth(OAuthClientProvider):
@@ -109,25 +159,35 @@ class _RestoringOAuth(OAuthClientProvider):
         await super()._initialize()
         context, storage = self.context, self.context.storage
         context.token_expiry_time = storage.token_expiry()
-        saved = storage.load_discovery()
-        if saved:
-            context.auth_server_url = saved["auth_server_url"]
-            context.oauth_metadata = OAuthMetadata.model_validate(saved["oauth_metadata"])
-            context.protected_resource_metadata = ProtectedResourceMetadata.model_validate(
-                saved["protected_resource_metadata"]
-            )
+        discovery = storage.load_discovery()
+        if discovery:
+            context.auth_server_url, context.oauth_metadata, context.protected_resource_metadata = discovery
 
     async def _handle_token_response(self, response: httpx2.Response) -> None:
         await super()._handle_token_response(response)
         context = self.context
-        if context.oauth_metadata and context.protected_resource_metadata:
-            context.storage.save_discovery({
-                "auth_server_url": context.auth_server_url,
-                "oauth_metadata": context.oauth_metadata.model_dump(mode="json", exclude_none=True),
-                "protected_resource_metadata": context.protected_resource_metadata.model_dump(
-                    mode="json", exclude_none=True
-                ),
-            })
+        context.storage.save_discovery(
+            Discovery(context.auth_server_url, context.oauth_metadata, context.protected_resource_metadata)
+        )
+
+
+class _BackgroundOAuth(_RestoringOAuth):
+    """Stops the flow if the SDK drops the stored registration, which it does when the issuer has
+    changed. Its next steps would be a new registration POST and then a sign-in."""
+
+    async def _auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        flow = super()._auth_flow(request)
+        try:
+            outgoing = await flow.__anext__()
+            while True:
+                if self.context.client_info is None:
+                    raise AuthExpired(SIGN_IN_NEEDED)
+                response = yield outgoing
+                outgoing = await flow.asend(response)
+        except StopAsyncIteration:
+            return
+        finally:
+            await flow.aclose()
 
 
 def build_auth(
@@ -144,7 +204,8 @@ def build_auth(
         response_types=["code"],
         token_endpoint_auth_method="none",
     )
-    return _RestoringOAuth(
+    oauth_class = _BackgroundOAuth if storage.background else _RestoringOAuth
+    return oauth_class(
         server_url=server_url, client_metadata=metadata, storage=storage,
         redirect_handler=redirect_handler, callback_handler=callback_handler,
     )

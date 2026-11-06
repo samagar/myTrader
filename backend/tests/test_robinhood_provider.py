@@ -204,12 +204,64 @@ async def test_realized_pnl_sums_accounts_for_one_day(provider_from_fixtures, se
     ]
 
 
-async def test_realized_pnl_null_total_counts_as_zero():
+def pnl_provider(total, points):
     async def call_tool(name, arguments=None):
-        data = {"accounts": [{"account_number": A}]} if name == "get_accounts" else {"total_returns": None}
+        if name == "get_accounts":
+            data = {"accounts": [{"account_number": A}]}
+        else:
+            data = {"total_returns": total, "data_points": points}
         return CallToolResult(content=[], structured_content={"data": data}, is_error=False)
 
-    assert await provider_with(call_tool).get_realized_pnl(date(2001, 2, 3)) == Decimal("0")
+    return provider_with(call_tool)
+
+
+def point(start="2001-02-03T00:00:00Z", end="2001-02-03T23:59:59Z", trades=0):
+    return {"start_time": start, "end_time": end, "number_of_trades": trades, "realized_gain": None}
+
+
+DAY = date(2001, 2, 3)
+
+
+async def test_realized_pnl_null_total_with_no_trades_is_zero():
+    assert await pnl_provider(None, [point(), point()]).get_realized_pnl(DAY) == Decimal("0")
+
+
+@pytest.mark.parametrize("points", [[point(trades=1)], [point(), point(trades=2)], [], [point(trades=None)]])
+async def test_realized_pnl_null_total_otherwise_raises(points):
+    with pytest.raises(ProviderError):
+        await pnl_provider(None, points).get_realized_pnl(DAY)
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        ("2001-02-03T05:00:00Z", "2001-02-04T05:00:00Z"),  # the New York day, written in UTC
+        ("2001-02-03T00:00:00-05:00", "2001-02-03T23:59:59-05:00"),
+        ("2001-02-03T09:30:00", "2001-02-03T16:00:00"),  # no offset: read as New York
+    ],
+)
+async def test_realized_pnl_accepts_windows_inside_the_day(start, end):
+    assert await pnl_provider("1.50", [point(start, end)]).get_realized_pnl(DAY) == Decimal("1.50")
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        ("2001-02-02T00:00:00Z", "2001-02-02T23:59:59Z"),  # the day before
+        ("2001-02-04T00:00:00Z", "2001-02-04T23:59:59Z"),  # the day after
+        ("2001-01-01T00:00:00Z", "2001-02-03T23:59:59Z"),  # a span ending on the day
+        ("2001-02-03T00:00:00Z", "2001-02-05T00:00:00Z"),  # a span starting on the day
+    ],
+)
+async def test_realized_pnl_raises_when_a_window_leaves_the_day(start, end):
+    points = [point(), point(start, end)]
+    with pytest.raises(ProviderError):
+        await pnl_provider("1.50", points).get_realized_pnl(DAY)
+
+
+async def test_realized_pnl_with_no_windows_cannot_be_trusted():
+    with pytest.raises(ProviderError):
+        await pnl_provider("1.50", []).get_realized_pnl(DAY)
 
 
 async def test_one_session_serves_a_whole_aggregate_call(provider_from_fixtures, session):
@@ -321,3 +373,106 @@ async def test_missing_structured_content_is_provider_error():
 
     with pytest.raises(ProviderError):
         await provider_with(call_tool).get_accounts()
+
+
+def pages_provider(pages, **kwargs):
+    """Serves one account whose position pages come from `pages`, in order."""
+    remaining = iter(pages)
+
+    async def call_tool(name, arguments=None):
+        data = {"accounts": [{"account_number": A}]} if name == "get_accounts" else next(remaining)
+        return CallToolResult(content=[], structured_content={"data": data}, is_error=False)
+
+    s = FakeSession()
+    s.call_tool = call_tool
+    return RobinhoodMcpProvider(factory_for(s), **kwargs)
+
+
+def row(symbol, kind="long", quantity="1.00"):
+    return {"average_buy_price": "1.00", "quantity": quantity, "symbol": symbol, "type": kind}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"has_more": True},
+        {"pagination": {"next": "abc"}},
+        {"page_token": "abc"},
+        {"after": "abc"},
+        {"has_more": False},
+        {"total_count": 40},
+    ],
+)
+async def test_unknown_data_key_fails_rather_than_truncating(extra):
+    with pytest.raises(ProviderError):
+        await pages_provider([{"positions": [row("ZZQA")], **extra}]).get_positions()
+
+
+async def test_unknown_key_beside_data_fails_rather_than_truncating():
+    async def call_tool(name, arguments=None):
+        if name == "get_accounts":
+            return ok(fixture(name))
+        body = {"data": {"positions": []}, "guide": "x", "pagination": {"next": "abc"}}
+        return CallToolResult(content=[], structured_content=body, is_error=False)
+
+    with pytest.raises(ProviderError):
+        await provider_with(call_tool).get_positions()
+
+
+async def test_null_cursor_means_last_page():
+    positions = await pages_provider([{"positions": [row("ZZQA")], "next_cursor": None}]).get_positions()
+    assert [p.symbol for p in positions] == ["ZZQA"]
+
+
+@pytest.mark.parametrize("value", [True, 7, {"a": 1}])
+async def test_non_string_cursor_fails(value):
+    with pytest.raises(ProviderError):
+        await pages_provider([{"positions": [], "next_cursor": value}]).get_positions()
+
+
+async def test_next_url_without_a_cursor_fails():
+    with pytest.raises(ProviderError):
+        await pages_provider([{"positions": [], "next": "https://mcp.invalid/p?page=2"}]).get_positions()
+
+
+async def test_page_cap_fails_rather_than_truncating():
+    pages = [{"positions": [row(f"ZZ{i}")], "next_cursor": f"c{i}"} for i in range(4)]
+    with pytest.raises(ProviderError):
+        await pages_provider(pages, max_pages=3).get_positions()
+
+
+async def test_exactly_the_page_cap_is_allowed():
+    pages = [{"positions": [row("ZZA")], "next_cursor": "c1"}, {"positions": [row("ZZB")]}]
+    assert len(await pages_provider(pages, max_pages=2).get_positions()) == 2
+
+
+def test_default_page_cap():
+    assert RobinhoodMcpProvider(factory_for(FakeSession()))._max_pages == 100
+
+
+async def test_symbol_repeated_across_pages_fails():
+    pages = [{"positions": [row("ZZQA")], "next_cursor": "c1"}, {"positions": [row("ZZQA")]}]
+    with pytest.raises(ProviderError):
+        await pages_provider(pages).get_positions()
+
+
+@pytest.mark.parametrize("kind", ["Long", "SHORT", "", "equity", None])
+async def test_unknown_position_type_fails(kind):
+    with pytest.raises(ProviderError) as e:
+        await pages_provider([{"positions": [row("ZZQA", kind)]}]).get_positions()
+    assert "ZZQA" not in str(e.value)
+
+
+async def test_long_with_negative_quantity_stays_negative():
+    positions = await pages_provider([{"positions": [row("ZZQA", "long", "-2.5")]}]).get_positions()
+    assert positions[0].qty == Decimal("-2.5")
+
+
+async def empty_accounts(name, arguments=None):
+    return CallToolResult(content=[], structured_content={"data": {"accounts": []}}, is_error=False)
+
+
+@pytest.mark.parametrize("method, args", [("get_accounts", ()), ("get_positions", ()), ("get_realized_pnl", (DAY,))])
+async def test_empty_accounts_fails(method, args):
+    with pytest.raises(ProviderError):
+        await getattr(provider_with(empty_accounts), method)(*args)

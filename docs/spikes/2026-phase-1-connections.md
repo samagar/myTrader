@@ -48,9 +48,9 @@ Every tool returns `structured_content.data`, plus a `guide` string, and repeats
 
 Not confirmed by the live run, to check at the Task 12 live review:
 
-- **Pagination:** no response carried a next-page field, so its name is unknown. The provider treats any key mentioning a cursor or next page as one.
-- **Shorts:** every position seen had `type` `long` and a positive quantity. The provider treats `type` `short` or a negative quantity as short.
-- **Realized P&L by day:** the run passed only `account_number`, and `realized_gain` was null in every data point. The provider sends a one-day `start_date`/`end_date` as `YYYY-MM-DD` with `timezone` `America/New_York`, and reads `total_returns`.
+- **Pagination:** no response carried a next-page field, so its name is unknown. The provider accepts `next_cursor`, `next_page_cursor`, `cursor` and `next`, and fails on any other field beside `positions`. If a sync starts failing on an account with many positions, this is the likely reason.
+- **Shorts:** every position seen had `type` `long` and a positive quantity. The provider treats `type` `short` or a negative quantity as short. Any `type` other than `long` or `short` fails.
+- **Realized P&L by day:** the run passed only `account_number`, and `realized_gain` was null in every data point. The provider sends a one-day `start_date`/`end_date` as `YYYY-MM-DD` with `timezone` `America/New_York`, and reads `total_returns`. It fails unless the returned `data_points` windows sit inside that day, and treats a null total as zero only when every window has zero trades.
 - **Price:** `get_equity_positions` returns no current price, so `Position.broker_price` is always `None`.
 
 ## 5. Rate limits and timing

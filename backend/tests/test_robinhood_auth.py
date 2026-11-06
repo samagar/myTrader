@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx2
 import pytest
+from keyring.errors import PasswordDeleteError
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull, OAuthToken
 
 from mytrader import robinhood_login
@@ -35,6 +36,12 @@ class FakeKeyring:
         assert service == "mytrader.robinhood.mcp"
         self.items[key] = value
 
+    def delete_password(self, service, key):
+        assert service == "mytrader.robinhood.mcp"
+        if key not in self.items:
+            raise PasswordDeleteError("missing")
+        del self.items[key]
+
 
 @pytest.fixture(autouse=True)
 def keychain(monkeypatch):
@@ -55,9 +62,9 @@ def browser(monkeypatch):
     return opened
 
 
-def store_client(keychain, redirect=REDIRECT):
+def store_client(keychain, redirect=REDIRECT, issuer=None):
     keychain.items["client_info"] = OAuthClientInformationFull(
-        client_id="client-1", redirect_uris=[redirect], token_endpoint_auth_method="none"
+        client_id="client-1", redirect_uris=[redirect], token_endpoint_auth_method="none", issuer=issuer
     ).model_dump_json()
 
 
@@ -77,6 +84,7 @@ class MockServer:
         self.refresh_status = refresh_status
         self.token_posts = []
         self.resource_auth = []
+        self.registrations = 0
 
     def __call__(self, request):
         url = str(request.url)
@@ -95,6 +103,7 @@ class MockServer:
                 "code_challenge_methods_supported": ["S256"],
             })
         if url == f"{AUTH}/register":
+            self.registrations += 1
             return httpx2.Response(201, json={"client_id": "client-new", "redirect_uris": [REDIRECT],
                                               "token_endpoint_auth_method": "none"})
         if url == TOKEN_URL:
@@ -220,6 +229,98 @@ async def test_provider_sees_auth_expired_when_nothing_is_stored(browser):
     with pytest.raises(AuthExpired):
         await asyncio.wait_for(RobinhoodMcpProvider(factory).get_accounts(), 10)
     assert browser == []
+
+
+async def test_background_set_client_info_raises_before_writing(keychain):
+    store_client(keychain)
+    before = dict(keychain.items)
+    new = OAuthClientInformationFull(client_id="other", redirect_uris=[REDIRECT])
+    with pytest.raises(AuthExpired):
+        await ra.KeychainTokenStorage(REDIRECT, background=True).set_client_info(new)
+    assert keychain.items == before
+
+
+async def test_background_never_posts_a_registration(keychain, browser):
+    # The stored registration names another issuer, so the SDK drops it and would register again.
+    store_client(keychain, issuer="https://other.invalid")
+    store_tokens(keychain, expires_at=time.time() + 1000)
+    before = dict(keychain.items)
+    server = MockServer()
+    auth, _ = background_auth()
+    with pytest.raises(AuthExpired):
+        await fetch_with(auth, server)
+    assert server.registrations == 0 and browser == []
+    assert keychain.items == before
+
+
+# ---------- unreadable stored expiry or discovery ----------
+
+BAD_STORED = [
+    ("token_expires_at", "not a number"),
+    ("token_expires_at", "nan"),
+    ("token_expires_at", "inf"),
+    ("oauth_discovery", "not json"),
+    ("oauth_discovery", "[]"),
+    ("oauth_discovery", '{"auth_server_url": "x", "oauth_metadata": {"issuer": "bad"}}'),
+]
+
+
+@pytest.mark.parametrize("key, value", BAD_STORED)
+async def test_background_unreadable_stored_value_raises(keychain, browser, key, value):
+    store_client(keychain)
+    store_tokens(keychain, expires_at=time.time() + 1000)
+    keychain.items[key] = value
+    auth, _ = background_auth()
+    with pytest.raises(AuthExpired):
+        await fetch_with(auth, MockServer(valid_token="old-access"))
+    assert browser == []
+
+
+async def signed_in_through(server):
+    seen = {}
+
+    async def redirect(url):
+        seen["state"] = parse_qs(urlparse(url).query)["state"][0]
+
+    async def callback():
+        return AuthorizationCodeResult(code="code-1", state=seen["state"])
+
+    storage = ra.KeychainTokenStorage(REDIRECT, background=False)
+    return await fetch_with(ra.build_auth(storage, redirect, callback, REDIRECT, MCP_URL), server)
+
+
+@pytest.mark.parametrize("key, value", BAD_STORED)
+async def test_login_ignores_unreadable_stored_value_and_repairs_it(keychain, key, value):
+    keychain.items[key] = value
+    assert (await signed_in_through(MockServer())).status_code == 200
+    storage = ra.KeychainTokenStorage(REDIRECT, background=True)
+    assert storage.token_expiry() > time.time()
+    assert str(storage.load_discovery().oauth_metadata.token_endpoint) == TOKEN_URL
+
+
+def test_empty_discovery_round_trips_so_login_can_always_overwrite():
+    ra.KeychainTokenStorage(REDIRECT, background=False).save_discovery(ra.Discovery(None, None, None))
+    assert ra.KeychainTokenStorage(REDIRECT, background=True).load_discovery() == ra.Discovery(None, None, None)
+
+
+def test_forget_clears_every_stored_key(keychain):
+    store_client(keychain)
+    store_tokens(keychain, expires_at=time.time() + 1000)
+    save_discovery(keychain)
+    keychain.items["token_expires_at"] = "not a number"
+    ra.forget()
+    assert keychain.items == {}
+    ra.forget()  # nothing left: still fine
+
+
+def test_login_forget_flag_removes_keys_without_signing_in(keychain, monkeypatch, capsys):
+    async def never(port):
+        raise AssertionError("must not sign in")
+
+    monkeypatch.setattr(robinhood_login, "sign_in", never)
+    store_client(keychain)
+    assert robinhood_login.main(["--forget"]) == 0
+    assert keychain.items == {}
 
 
 # ---------- interactive login ----------

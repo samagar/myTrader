@@ -3,14 +3,18 @@
 The token this connects with is not read-only at the server. Read-only is enforced here and
 nowhere else: every tool call goes through RobinhoodMcpProvider._call, which allows only
 ALLOWED_TOOLS. Errors never carry response text, which can hold balances or account numbers.
+
+Anything that could turn into a wrong number fails with ProviderError instead: an unfamiliar
+pagination field, an unknown position type, a realized P&L total not provably for the asked day.
 """
 import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 import httpx2
 
@@ -21,6 +25,10 @@ ALLOWED_TOOLS: frozenset[str] = frozenset(
     {"get_accounts", "get_portfolio", "get_equity_positions", "get_realized_pnl"}
 )
 MARKET_TIMEZONE = "America/New_York"
+MARKET_ZONE = ZoneInfo(MARKET_TIMEZONE)
+DEFAULT_MAX_PAGES = 100
+# No live response has shown a next page, so these spellings are guesses. Any other field fails.
+CURSOR_KEYS = ("next_cursor", "next_page_cursor", "cursor", "next")
 
 
 class ToolNotAllowed(Exception):
@@ -53,31 +61,81 @@ def _decimal(value: Any, field: str) -> Decimal:
 
 
 def _next_cursor(body: dict) -> str | None:
-    """The next page's cursor. Live responses so far fit on one page, so its name is unconfirmed:
-    any key mentioning a cursor or next page counts, so that a second page is not silently lost."""
-    for holder in (body["data"], body):
-        for key, value in holder.items():
-            if value and ("cursor" in key or key.startswith("next")):
-                if not isinstance(value, str):
-                    raise ProviderError("Robinhood pagination field is not a string")
-                return parse_qs(urlparse(value).query).get("cursor", [value])[0]
-    return None
+    """The next page's cursor, or None on the last page. An unfamiliar field might be announcing
+    another page, so it fails here rather than letting a partial portfolio look complete."""
+    data = body["data"]
+    unknown = (set(data) - {"positions"}) | (set(body) - {"data", "guide"})
+    if unknown - set(CURSOR_KEYS):
+        raise ProviderError("Robinhood positions response has an unrecognized field")
+    values = [h[k] for h in (data, body) for k in CURSOR_KEYS if h.get(k) not in (None, "")]
+    if not values:
+        return None
+    if len(values) > 1 or not isinstance(values[0], str):
+        raise ProviderError("Robinhood pagination field is not a single string")
+    if "://" not in values[0]:
+        return values[0]
+    cursors = parse_qs(urlparse(values[0]).query).get("cursor")
+    if not cursors:
+        raise ProviderError("Robinhood pagination link has no cursor")
+    return cursors[0]
 
 
 def _position(account: str, raw: dict) -> Position:
     qty = _decimal(raw["quantity"], "quantity")
+    kind = raw["type"]
+    if kind not in ("long", "short"):
+        raise ProviderError("Robinhood position has an unknown type")
     return Position(
         account_id=account,
         symbol=raw["symbol"],
-        qty=-abs(qty) if raw["type"] == "short" else qty,
+        qty=-abs(qty) if kind == "short" else qty,
         avg_cost=_decimal(raw["average_buy_price"], "average_buy_price"),
         broker_price=None,  # the positions tool reports no price
     )
 
 
+def _timestamp(text: str) -> datetime:
+    moment = datetime.fromisoformat(text)
+    return moment if moment.tzinfo else moment.replace(tzinfo=MARKET_ZONE)
+
+
+def _within_day(start: datetime, end: datetime, day: date) -> bool:
+    """Whether start..end sits inside `day`, read in market time or in the offset it is written
+    in, since the server may or may not honour the timezone argument."""
+    for zone in (MARKET_ZONE, start.tzinfo):
+        opens = datetime.combine(day, time.min, zone)
+        closes = datetime.combine(day + timedelta(days=1), time.min, zone)
+        if opens <= start <= end <= closes:
+            return True
+    return False
+
+
+def _realized_for_day(data: dict, day: date) -> Decimal:
+    """One account's realized P&L. An ignored date argument would return a multi-day total, so
+    the total counts only if the returned windows prove it covers just this day."""
+    points = data["data_points"]
+    if not points:
+        raise ProviderError("Robinhood realized P&L has no windows to check")
+    for point in points:
+        if not _within_day(_timestamp(point["start_time"]), _timestamp(point["end_time"]), day):
+            raise ProviderError("Robinhood realized P&L is not for the requested day")
+    total = data["total_returns"]
+    if total is not None:
+        return _decimal(total, "total_returns")
+    if any(point["number_of_trades"] != 0 for point in points):
+        raise ProviderError("Robinhood realized P&L has trades but no total")
+    return Decimal("0")
+
+
 class RobinhoodMcpProvider:
-    def __init__(self, session_factory: Callable[[], AbstractAsyncContextManager[Any]]) -> None:
+    def __init__(
+        self,
+        session_factory: Callable[[], AbstractAsyncContextManager[Any]],
+        *,
+        max_pages: int = DEFAULT_MAX_PAGES,
+    ) -> None:
         self._session_factory = session_factory
+        self._max_pages = max_pages
         self._session: Any = None
         self._tools: dict[str, Any] = {}
         self._lock = asyncio.Lock()
@@ -132,7 +190,10 @@ class RobinhoodMcpProvider:
 
     async def _account_numbers(self) -> list[str]:
         body = await self._call("get_accounts", {})
-        return [a["account_number"] for a in body["data"]["accounts"]]
+        accounts = [a["account_number"] for a in body["data"]["accounts"]]
+        if not accounts:
+            raise ProviderError("Robinhood returned no accounts")
+        return accounts
 
     async def get_accounts(self) -> list[AccountSnapshot]:
         snapshots = []
@@ -149,22 +210,33 @@ class RobinhoodMcpProvider:
                 )
         return snapshots
 
+    async def _account_positions(self, account: str) -> list[Position]:
+        positions: list[Position] = []
+        symbols: set[str] = set()
+        cursors: set[str] = set()
+        args = {"account_number": account}
+        for _ in range(self._max_pages):
+            body = await self._call("get_equity_positions", args)
+            page = [_position(account, p) for p in body["data"]["positions"]]
+            page_symbols = {p.symbol for p in page}
+            if page_symbols & symbols:
+                raise ProviderError("Robinhood pagination repeated a position")
+            symbols |= page_symbols
+            positions += page
+            cursor = _next_cursor(body)
+            if cursor is None:
+                return positions
+            if cursor in cursors:
+                raise ProviderError("Robinhood pagination repeated a page")
+            cursors.add(cursor)
+            args = {"account_number": account, "cursor": cursor}
+        raise ProviderError("Robinhood positions exceeded the page limit")
+
     async def get_positions(self) -> list[Position]:
         positions: list[Position] = []
         async with self._connected():
             for account in await self._account_numbers():
-                args = {"account_number": account}
-                seen: set[str] = set()
-                while True:
-                    body = await self._call("get_equity_positions", args)
-                    positions += [_position(account, p) for p in body["data"]["positions"]]
-                    cursor = _next_cursor(body)
-                    if cursor is None:
-                        break
-                    if cursor in seen:
-                        raise ProviderError("Robinhood pagination repeated a page")
-                    seen.add(cursor)
-                    args = {"account_number": account, "cursor": cursor}
+                positions += await self._account_positions(account)
         return positions
 
     async def get_realized_pnl(self, day: date) -> Decimal:
@@ -180,7 +252,5 @@ class RobinhoodMcpProvider:
                         "timezone": MARKET_TIMEZONE,
                     },
                 )
-                returns = body["data"]["total_returns"]
-                if returns is not None:
-                    total += _decimal(returns, "total_returns")
+                total += _realized_for_day(body["data"], day)
         return total

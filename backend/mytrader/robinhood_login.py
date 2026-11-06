@@ -2,12 +2,14 @@
 
 Shows the requested scopes and needs a typed `yes` first. This program never sees your password.
 Tokens go to the macOS Keychain. The dashboard only uses and refreshes them, and never signs in.
+With --forget, removes everything stored and exits. Signing in again then starts from nothing.
 """
+import argparse
 import asyncio
 import sys
 
 from mytrader.config import load_settings
-from mytrader.providers.robinhood_auth import KeychainTokenStorage, interactive_session, redirect_uri
+from mytrader.providers.robinhood_auth import KeychainTokenStorage, forget, interactive_session, redirect_uri
 from mytrader.providers.robinhood_mcp import exception_leaves
 
 
@@ -21,8 +23,15 @@ async def sign_in(callback_port: int) -> list[str]:
     return storage.granted_scopes
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--forget", action="store_true", help="remove stored Robinhood data and exit")
+    args = parser.parse_args(argv or [])
     try:
+        if args.forget:
+            forget()
+            print("Stored Robinhood credentials removed from the Keychain.")
+            return 0
         scopes = asyncio.run(sign_in(load_settings().robinhood.callback_port))
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
@@ -36,4 +45,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
