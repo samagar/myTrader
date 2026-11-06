@@ -54,6 +54,27 @@ That is a promise about this code, not about the token. The Robinhood token is *
 
 `.venv/bin/python -m mytrader.robinhood_login --forget` (from `backend/`) removes the stored tokens on this Mac only. It does not revoke anything at Robinhood; disconnect in the Robinhood app for that.
 
+## Trade tab and backtests
+
+The Trade tab shows rule-based signals with a risk plan. Rules make every signal; an AI never does.
+
+A setup stays off until it passes testing on past data: at least 100 trades and a positive average
+result. Run the tests, which only read market data, from `backend/`:
+
+```bash
+.venv/bin/python -m mytrader.backtest --setup all
+```
+
+- **Paper mode is on by default.** Signals are labelled Practice. Only you can turn it off, in
+  Settings, and it's worth comparing 2 to 4 weeks of live results with the backtests first.
+- **Second opinions are optional.** Add `ANTHROPIC_API_KEY` to `.env` for Sonnet reviews of signals
+  scoring 80 or more, up to 20 a day. They send market facts only, never account numbers, equity or
+  position size, and every call shows in Settings under AI usage.
+- **Real fills aren't matched yet.** "I took it" records your choice. Matching your actual fills
+  needs Robinhood's trade history, which is one more read tool and a one-time capture:
+  `.venv/bin/python -m spikes.capture_fills`.
+- **The news check arrives in a later phase**, so signals don't consider news yet.
+
 ## Known limits
 
 - Live prices use Alpaca's free IEX feed, which covers only part of the market. Prices can differ from Robinhood's. Recent history falls back to IEX for the same reason (checked on the free plan on 2026-11-05).
