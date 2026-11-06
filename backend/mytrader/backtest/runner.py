@@ -15,6 +15,7 @@ from mytrader.config import Settings
 from mytrader.engine.bar_cache import BarCache
 from mytrader.engine.indicators import NY
 from mytrader.engine.risk import RiskPlan, plan_trade
+from mytrader.engine.signals import _r_multiple, step
 from mytrader.engine.setups import (
     RVOL_MAX_SESSIONS,
     SETUPS,
@@ -28,12 +29,13 @@ from mytrader.portfolio.calendar import session_close
 from mytrader.providers.yahoo_facts import UNKNOWN
 
 EQUITY = Decimal("100000")  # R multiples don't depend on it; it only has to size a whole share
-SLIPPAGE = Decimal("0.0005")  # per side
 SWING_SESSIONS = 5
 DAILY_WINDOW = 80  # sessions of daily bars a context sees: enough for ATR and the base
 INTRADAY_WARMUP = timedelta(days=45)
 DAILY_WARMUP = timedelta(days=180)
 CHUNK = 10  # symbols in memory at once
+MINUTE = timedelta(minutes=1)
+DAY = timedelta(days=1)
 
 Outcome = Literal["target", "stop", "timeout"]
 
@@ -46,32 +48,43 @@ class TradeResult:
     outcome: Outcome
 
 
-def simulate(side: str, plan: RiskPlan, forward: list[Bar], entered_at: datetime) -> TradeResult | None:
-    """Fill at the first forward bar's open, then walk to a stop, a target or the last close.
+@dataclass
+class _Trade:
+    """The fields the shared lifecycle reads, without a database row."""
 
-    A bar touching both counts as a stop. A gap through the stop exits at the open. No forward
-    bar, or an open already past the stop, means no trade."""
-    if not forward:
-        return None
-    sign = Decimal(1) if side == "long" else Decimal(-1)
-    fill = forward[0].open * (1 + sign * SLIPPAGE)
-    risk = (fill - plan.stop) * sign
-    if risk <= 0:
-        return None
+    side: str
+    entry_low: Decimal
+    entry_high: Decimal
+    stop: Decimal
+    target: Decimal
+    valid_until: datetime
+    invalidate_price: Decimal
+    created_at: datetime
+    state: str = "open"
+    touched_at: datetime | None = None
+    last_price: Decimal | None = None
+    resolved_at: datetime | None = None
+    exit_price: Decimal | None = None
+    r_multiple: Decimal | None = None
+
+
+def simulate(
+    side: str, plan: RiskPlan, forward: list[Bar], created_at: datetime, bar_length: timedelta = MINUTE
+) -> TradeResult | None:
+    """Walk bars through the same lifecycle as a live signal. A trade happens only if price
+    touches the entry zone in time; it then runs to a stop, a target or the last close."""
+    trade = _Trade(side, plan.entry_low, plan.entry_high, plan.stop, plan.target, plan.valid_until,
+                   plan.invalidate_price, created_at)
     for bar in forward:
-        worst, best = (bar.low, bar.high) if side == "long" else (bar.high, bar.low)
-        if (worst - plan.stop) * sign <= 0:
-            gapped = (bar.open - plan.stop) * sign < 0
-            return _close(sign, fill, risk, bar.open if gapped else plan.stop, bar, entered_at, "stop")
-        if (best - plan.target) * sign >= 0:
-            return _close(sign, fill, risk, plan.target, bar, entered_at, "target")
-    last = forward[-1]
-    return _close(sign, fill, risk, last.close, last, entered_at, "timeout")
-
-
-def _close(sign, fill, risk, price, bar, entered_at, outcome: Outcome) -> TradeResult:
-    exit_price = price * (1 - sign * SLIPPAGE)
-    return TradeResult(entered_at, bar.ts, (exit_price - fill) * sign / risk, outcome)
+        step(trade, bar.open, bar.high, bar.low, bar.close, bar.ts, bar.ts + bar_length)
+        if trade.state != "open":
+            break
+    if trade.touched_at is None:
+        return None
+    if trade.state == "open":
+        last = forward[-1]
+        return TradeResult(trade.touched_at, last.ts, _r_multiple(trade, last.close), "timeout")
+    return TradeResult(trade.touched_at, trade.resolved_at, trade.r_multiple, trade.state)
 
 
 def _sessions(bars: list[Bar]) -> dict:
@@ -138,7 +151,7 @@ def replay_swing(setup: str, symbol: str, daily: list[Bar], settings: Settings) 
         plan = None if trigger is None else plan_trade(trigger, ctx, EQUITY, UNKNOWN, settings)
         if plan is None:
             continue
-        result = simulate(side, plan, bars[i + 1: i + 1 + SWING_SESSIONS], close)
+        result = simulate(side, plan, bars[i + 1: i + 1 + SWING_SESSIONS], close, DAY)
         if result is not None:
             results.append(result)
     return results

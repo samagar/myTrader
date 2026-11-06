@@ -32,49 +32,66 @@ T0 = datetime(2026, 11, 5, 15, 0, tzinfo=timezone.utc)
 
 def plan(stop="99", target="102"):
     d = D(1)
-    return RiskPlan(D("100"), D("100.5"), D(stop), D(target), D(2), 10, d, T0, D("103"), [])
+    return RiskPlan(D("100"), D("100.5"), D(stop), D(target), D(2), 10, d, T0 + timedelta(hours=1), D("103"), [])
 
 
 def fb(i, open_, high, low, close):
     return Bar("X", T0 + timedelta(minutes=i), D(open_), D(high), D(low), D(close), 100)
 
 
-def test_entry_is_next_bar_open_with_slippage():
-    r = simulate("long", plan(), [fb(0, "100", "103", "100", "102")], T0)
-    fill = D("100") * D("1.0005")
-    exit_ = D("102") * D("0.9995")
-    assert r.r_multiple == (exit_ - fill) / (fill - D("99"))
+CREATED = T0 - timedelta(minutes=1)
+
+
+def r_of(entry, exit_, stop, sign=1):
+    fill = D(entry) * (1 + sign * D("0.0005"))
+    out = D(exit_) * (1 - sign * D("0.0005"))
+    return (out - fill) * sign / abs(D(entry) - D(stop))
+
+
+def test_entry_needs_a_touch_of_the_zone_and_fills_at_the_worst_price():
+    r = simulate("long", plan(), [fb(0, "100.2", "103", "100.1", "102")], CREATED)
+    assert r.outcome == "target" and r.r_multiple == r_of("100.5", "102", "99")
+
+
+def test_no_touch_means_no_trade():
+    assert simulate("long", plan(), [fb(0, "100.7", "100.9", "100.6", "100.8")], CREATED) is None
+
+
+def test_price_running_past_the_zone_means_no_trade():
+    bars = [fb(0, "101", "103.5", "101", "103"), fb(1, "103", "103", "100.2", "100.3")]
+    assert simulate("long", plan(), bars, CREATED) is None
+
+
+def test_after_valid_until_means_no_trade():
+    p = RiskPlan(D("100"), D("100.5"), D("99"), D("102"), D(2), 10, D(1), T0, D("103"), [])
+    assert simulate("long", p, [fb(5, "100.2", "100.3", "100.1", "100.2")], CREATED) is None
 
 
 def test_same_bar_stop_and_target_counts_as_stop():
-    r = simulate("long", plan(), [fb(0, "100", "103", "98", "100")], T0)
+    r = simulate("long", plan(), [fb(0, "100.2", "103", "98", "100")], CREATED)
     assert r.outcome == "stop" and r.r_multiple < 0
 
 
 def test_a_gap_through_the_stop_exits_at_the_open():
-    bars = [fb(0, "100", "100.2", "99.9", "100"), fb(1, "97", "97", "96", "96.5")]
-    r = simulate("long", plan(), bars, T0)
-    assert r.outcome == "stop" and r.r_multiple < D("-2")
+    bars = [fb(0, "100.2", "100.3", "100.1", "100.2"), fb(1, "97", "97", "96", "96.5")]
+    r = simulate("long", plan(), bars, CREATED)
+    assert r.outcome == "stop" and r.r_multiple == r_of("100.5", "97", "99")
 
 
 def test_no_exit_times_out_at_the_last_close():
-    r = simulate("long", plan(), [fb(0, "100", "100.2", "99.9", "100.1")], T0)
+    r = simulate("long", plan(), [fb(0, "100.2", "100.3", "100.1", "100.2")], CREATED)
     assert r.outcome == "timeout" and r.exit_at == T0
 
 
 def test_no_next_bar_means_no_trade():
-    assert simulate("long", plan(), [], T0) is None
-
-
-def test_open_past_the_stop_means_no_trade():
-    assert simulate("long", plan(), [fb(0, "98", "98", "97", "97")], T0) is None
+    assert simulate("long", plan(), [], CREATED) is None
 
 
 def test_short_r_multiple_sign():
-    p = RiskPlan(D("99.5"), D("100"), D("101"), D("98"), D(2), 10, D(1), T0, D("97"), [])
-    win = simulate("short", p, [fb(0, "100", "100", "97.5", "98")], T0)
+    p = RiskPlan(D("99.5"), D("100"), D("101"), D("98"), D(2), 10, D(1), T0 + timedelta(hours=1), D("97"), [])
+    win = simulate("short", p, [fb(0, "99.8", "99.9", "97.9", "98")], CREATED)
     assert win.outcome == "target" and win.r_multiple > 0
-    loss = simulate("short", p, [fb(0, "100", "102", "99.9", "101")], T0)
+    loss = simulate("short", p, [fb(0, "99.8", "102", "99.7", "101")], CREATED)
     assert loss.outcome == "stop" and loss.r_multiple < 0
 
 
@@ -220,7 +237,7 @@ def test_swing_replay_trades_a_real_base_breakout():
         elif n == 40:
             daily.append(Bar("X", t, D(100), D("104"), D("100"), D("103.5"), 5000))
         else:
-            daily.append(Bar("X", t, D("104"), D("112"), D("103.8"), D("111"), 2000))
+            daily.append(Bar("X", t, D("101.2"), D("112"), D("101.1"), D("111"), 2000))
     results = replay_swing("base_breakout_long", "X", daily, S)
     assert len(results) == 1 and results[0].outcome == "target" and results[0].r_multiple > 0
 

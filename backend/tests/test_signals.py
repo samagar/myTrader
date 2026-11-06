@@ -130,7 +130,8 @@ def test_long_hits_target(store):
     store.resolve_tick("AAA", D("100.2"), NOW + timedelta(minutes=1))
     store.resolve_tick("AAA", D("103"), NOW + timedelta(minutes=2))
     got = get(store, s)
-    assert got.state == "target" and got.exit_price == D("103") and got.r_multiple == D("2.5") / D("1.5")
+    fill, out = D("100.5") * D("1.0005"), D("103") * D("0.9995")
+    assert got.state == "target" and got.exit_price == D("103") and got.r_multiple == (out - fill) / D("1.5")
 
 
 def test_short_hits_stop_on_a_rise(store):
@@ -138,7 +139,7 @@ def test_short_hits_stop_on_a_rise(store):
     store.resolve_tick("BBB", D("99.8"), NOW + timedelta(minutes=1))
     store.resolve_tick("BBB", D("101"), NOW + timedelta(minutes=2))
     got = get(store, s)
-    assert got.state == "stop" and got.r_multiple == D(-1)
+    assert got.state == "stop" and D("-1.2") < got.r_multiple < D("-1")  # slippage costs a little more
 
 
 def test_bar_touching_stop_and_target_is_a_stop(store):
@@ -207,7 +208,7 @@ def test_record_filters_and_limits(store):
     assert store.record().trades == 2
     assert store.record(side="short").trades == 1
     assert store.record(setup="orb_long").win_rate == D(1)
-    assert store.record(last=1).trades == 1 and store.record(last=1).expectancy_r == D(-1)
+    assert store.record(last=1).trades == 1 and store.record(last=1).expectancy_r < D(-1)
     assert a.id != b.id
 
 
@@ -222,3 +223,44 @@ def test_today_keeps_yesterdays_open_swing(store, clock):
     s = add_long(store, style="swing", plan=plan)
     clock.now += timedelta(days=1)
     assert [x.id for x in store.today()] == [s.id]
+
+
+def test_a_bar_from_before_a_signal_cannot_touch_it(store):
+    s = add_long(store)
+    earlier = Bar("AAA", NOW - timedelta(minutes=30), D("100.2"), D("100.3"), D("98"), D("99"), 10)
+    store.resolve_bar(earlier)
+    got = get(store, s)
+    assert got.state == "open" and got.touched_at is None
+
+
+def test_two_signals_on_one_symbol_keep_their_own_timelines(store, clock):
+    first = add_long(store)
+    store.resolve_tick("AAA", D("100.2"), NOW + timedelta(minutes=1))
+    clock.now = NOW + timedelta(minutes=31)
+    late_plan = RiskPlan(D("100"), D("100.5"), D("99"), D("103"), D("2"), 10, D("15"),
+                         clock.now + timedelta(minutes=15), D("101"), [])
+    second = store.add("AAA", trig(setup="vwap_reclaim_long"), late_plan, SCORED, paper=True)
+    store.resolve_bar(Bar("AAA", NOW + timedelta(minutes=10), D("100.2"), D("100.3"), D("98"), D("99"), 10))
+    assert get(store, first).state == "stop"
+    assert get(store, second).state == "open" and get(store, second).touched_at is None
+
+
+def test_a_bar_before_entry_cannot_stop_a_touched_signal(store):
+    s = add_long(store)
+    store.resolve_tick("AAA", D("100.2"), NOW + timedelta(minutes=5))
+    store.resolve_bar(Bar("AAA", NOW + timedelta(minutes=1), D("100.2"), D("100.3"), D("98"), D("99"), 10))
+    assert get(store, s).state == "open"
+
+
+def test_a_gap_through_the_stop_records_the_real_loss(store):
+    s = add_long(store)
+    store.resolve_tick("AAA", D("100.2"), NOW + timedelta(minutes=1))
+    store.resolve_bar(Bar("AAA", NOW + timedelta(minutes=2), D("95"), D("95"), D("94"), D("94.5"), 10))
+    got = get(store, s)
+    assert got.exit_price == D("95") and got.r_multiple < D(-3)
+
+
+def test_price_falling_past_the_stop_before_entry_ends_it(store):
+    s = add_long(store)
+    store.resolve_tick("AAA", D("98"), NOW + timedelta(minutes=1))
+    assert get(store, s).state == "expired"

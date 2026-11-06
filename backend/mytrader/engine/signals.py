@@ -4,7 +4,7 @@ count in the record. Results use the worst entry in the zone, so they never flat
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, fields
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import Engine, or_, select
@@ -55,6 +55,7 @@ class Signal:
     opinion_text: str | None
 
 
+SLIPPAGE = Decimal("0.0005")  # per side, the same in backtests and the live record
 _JSON = {"warnings": "warnings_json", "reasons": "reasons_json", "checklist": "checklist_json"}
 
 
@@ -65,23 +66,32 @@ def _to_signal(row: SignalRow) -> Signal:
     return Signal(**values)
 
 
-def _worst_entry(row: SignalRow) -> Decimal:
+def _worst_entry(row) -> Decimal:
     return row.entry_high if row.side == "long" else row.entry_low
 
 
-def _r_multiple(row: SignalRow, price: Decimal) -> Decimal:
-    entry = _worst_entry(row)
+def _r_multiple(row, price: Decimal) -> Decimal:
+    """In multiples of the planned risk, after slippage on the way in and out."""
     sign = 1 if row.side == "long" else -1
-    return (price - entry) * sign / abs(entry - row.stop)
+    entry = _worst_entry(row)
+    fill = entry * (1 + sign * SLIPPAGE)
+    exit_price = price * (1 - sign * SLIPPAGE)
+    return (exit_price - fill) * sign / abs(entry - row.stop)
 
 
-def _resolve(row: SignalRow, state: str, price: Decimal | None, ts: datetime) -> None:
+def _resolve(row, state: str, price: Decimal | None, ts: datetime) -> None:
     row.state, row.resolved_at, row.exit_price = state, ts, price
     row.r_multiple = None if price is None or row.touched_at is None else _r_multiple(row, price)
 
 
-def _step(row: SignalRow, high: Decimal, low: Decimal, last: Decimal, ts: datetime) -> None:
-    """Apply one price range to an open signal. Stop is checked before target."""
+def step(row, open_: Decimal, high: Decimal, low: Decimal, last: Decimal, ts: datetime, ended: datetime) -> None:
+    """Apply one price range to an open signal: the one lifecycle, live and in backtests.
+
+    `ended` is when the range finished, so a bar from before a signal existed, or from before it
+    was entered, never touches it. Stop is checked before target, and a gap through the stop
+    exits at the open, where the fill would really be."""
+    if ended <= row.created_at or (row.touched_at is not None and ts < row.touched_at):
+        return
     long = row.side == "long"
     row.last_price = last
     if row.touched_at is None:
@@ -89,12 +99,15 @@ def _step(row: SignalRow, high: Decimal, low: Decimal, last: Decimal, ts: dateti
             _resolve(row, "expired", None, ts)
             return
         if high < row.entry_low or low > row.entry_high:
-            if (high >= row.invalidate_price) if long else (low <= row.invalidate_price):
+            past_stop = (low <= row.stop) if long else (high >= row.stop)
+            ran_away = (high >= row.invalidate_price) if long else (low <= row.invalidate_price)
+            if past_stop or ran_away:
                 _resolve(row, "expired", None, ts)
             return
         row.touched_at = ts
     if (low <= row.stop) if long else (high >= row.stop):
-        _resolve(row, "stop", row.stop, ts)
+        gapped = (open_ < row.stop) if long else (open_ > row.stop)
+        _resolve(row, "stop", open_ if gapped else row.stop, ts)
     elif (high >= row.target) if long else (low <= row.target):
         _resolve(row, "target", row.target, ts)
 
@@ -185,7 +198,7 @@ class SignalStore:
                 select(SignalRow.id).where(SignalRow.day == day, SignalRow.opinion_verdict.is_not(None))
             )))
 
-    def _apply(self, symbol: str, high: Decimal, low: Decimal, last: Decimal, ts: datetime) -> list[Signal]:
+    def _apply(self, symbol: str, open_, high, low, last, ts: datetime, ended: datetime) -> list[Signal]:
         with session_scope(self._engine) as session:
             rows = list(session.scalars(
                 select(SignalRow).where(SignalRow.state == "open", SignalRow.symbol == symbol)
@@ -193,16 +206,16 @@ class SignalStore:
             changed = []
             for row in rows:
                 before = (row.state, row.touched_at)
-                _step(row, high, low, last, ts)
+                step(row, open_, high, low, last, ts, ended)
                 if (row.state, row.touched_at) != before:
                     changed.append(_to_signal(row))
             return changed
 
     def resolve_tick(self, symbol: str, price: Decimal, ts: datetime) -> list[Signal]:
-        return self._apply(symbol, price, price, price, ts)
+        return self._apply(symbol, price, price, price, price, ts, ts + timedelta(microseconds=1))
 
     def resolve_bar(self, bar: Bar) -> list[Signal]:
-        return self._apply(bar.symbol, bar.high, bar.low, bar.close, bar.ts)
+        return self._apply(bar.symbol, bar.open, bar.high, bar.low, bar.close, bar.ts, bar.ts + timedelta(minutes=1))
 
     def expire(self, now: datetime) -> list[Signal]:
         """End untouched signals past valid_until and touched ones past their timeout."""
