@@ -27,20 +27,29 @@ class Asset:
 
 class AlpacaAssets:
     def __init__(
-        self, key: str, secret: str, *, base_url: str = LIVE_URL,
+        self, key: str, secret: str, *, base_url: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._key, self._secret = key, secret
-        self._base_url = base_url.rstrip("/")
+        self._hosts = [base_url.rstrip("/")] if base_url else [LIVE_URL, PAPER_URL]
         self._client = client
 
     def __repr__(self) -> str:  # never expose keys
-        return f"AlpacaAssets(base_url={self._base_url!r})"
+        return f"AlpacaAssets(hosts={self._hosts!r})"
 
     async def list_tradable(self) -> list[Asset]:
+        """Keys belong to one host, and nothing in them says which, so try each in turn."""
+        for host in self._hosts[:-1]:
+            try:
+                return await self._list(host)
+            except FatalProviderError:
+                continue
+        return await self._list(self._hosts[-1])
+
+    async def _list(self, host: str) -> list[Asset]:
         headers = {"APCA-API-KEY-ID": self._key, "APCA-API-SECRET-KEY": self._secret}
         params = {"status": "active", "asset_class": "us_equity"}
-        url = f"{self._base_url}/v2/assets"
+        url = f"{host}/v2/assets"
         try:
             if self._client is not None:
                 resp = await self._client.get(url, params=params, headers=headers)

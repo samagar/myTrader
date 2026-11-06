@@ -167,3 +167,23 @@ async def test_network_error_is_provider_error_without_keys():
 def test_repr_hides_keys():
     assert "SECRETVAL" not in repr(AlpacaAssets("KEYID", "SECRETVAL"))
     assert "KEYID" not in repr(AlpacaAssets("KEYID", "SECRETVAL"))
+
+
+async def test_paper_keys_fall_back_to_the_paper_host():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        if request.url.host == "api.alpaca.markets":
+            return httpx.Response(401, json={"message": "forbidden"})
+        return httpx.Response(200, json=[{"symbol": "AAPL", "tradable": True}])
+
+    api = AlpacaAssets("k", "s", client=_assets_client(handler))
+    assert [a.symbol for a in await api.list_tradable()] == ["AAPL"]
+    assert seen == ["api.alpaca.markets", "paper-api.alpaca.markets"]
+
+
+async def test_keys_refused_on_both_hosts_is_fatal():
+    api = AlpacaAssets("KEYID", "SECRETVAL", client=_assets_client(lambda r: httpx.Response(401, json={})))
+    with pytest.raises(FatalProviderError):
+        await api.list_tradable()
