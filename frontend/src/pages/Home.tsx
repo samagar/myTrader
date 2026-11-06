@@ -44,13 +44,13 @@ function Equity({ live }: { live: LiveState }) {
           <div className="big num" data-testid="equity">{formatMoney(p?.equity)}</div>
           <div data-testid="day-pnl-block" className="pnl-line">
             {p?.day_pnl != null ? (
-              <>
+              <div>
                 <span className={`pnl ${tone}`} data-testid="day-pnl">
                   {formatMoney(p.day_pnl, { signed: true, cents: true })}
                 </span>{" "}
                 <span className={tone}>({formatPct(p.day_pnl_pct, { signed: true })})</span>{" "}
                 <span className="lbl">today</span>
-              </>
+              </div>
             ) : (
               <span className="lbl">
                 Today: {DASH}.{" "}
