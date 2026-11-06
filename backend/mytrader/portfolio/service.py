@@ -2,16 +2,18 @@
 
 Day P&L never comes from a change in equity, so deposits and withdrawals do not count. It is
 
-    day_pnl = realized_broker + sum_now q*(P - a) - sum_prior p*(C - a0)
+    day_pnl = realized_broker + carry + sum_now q*(P - a) - sum_prior p*(C - a0)
 
 with q, P, a the current quantity, price and average cost, and p, C, a0 the baseline quantity,
 prior close and baseline average cost. The broker measures realized P&L from cost; the last term
 takes out the gain already earned before today, on shares sold today as well as shares still
-held. Equity comes from the broker and is never summed from positions, which can omit options
-and crypto.
+held. Baseline lots are the holdings at the last sync of an earlier session, so carry is the
+realized P&L booked after that sync and before today: it keeps realized P&L and lots covering
+the same window, and a sale the app did not see lands on the next day. Equity comes from the
+broker and is never summed from positions, which can omit options and crypto.
 
-A number that is not known is None, never 0. A symbol that cannot be valued is left out of the
-sum as a whole and day_pnl_complete is False, so a partial figure always says so.
+A number that is not known is None, never 0. When a missing input could make day_pnl badly
+wrong it is None; when it only loses a day move, day_pnl stays and day_pnl_complete is False.
 """
 import asyncio
 import functools
@@ -94,7 +96,9 @@ class _Lot:
 class _State:
     view: PortfolioView
     lots: list[_Lot]
-    market_move: Decimal  # day_pnl without realized_broker
+    read_lots: list[_Lot] | None  # holdings at the day's last good read of realized P&L
+    realized_at_lots: Decimal | None  # realized P&L known to match lots
+    market_move: Decimal | None  # day_pnl without realized P&L; None when it cannot be trusted
     move_complete: bool  # every symbol could be valued
 
 
@@ -111,6 +115,7 @@ class _Baseline:
     equity: Decimal | None
     basis: Basis
     lots: list[_Lot]
+    carry: Decimal | None  # None until it has been read
 
 
 # --- market calendar ---------------------------------------------------------------------
@@ -230,7 +235,9 @@ def _state_from_json(text: str) -> _State:
     return _State(
         view=_view_from_json(d["view"]),
         lots=_lots_from_json(d["lots"]),
-        market_move=Decimal(d["market_move"]),
+        read_lots=None if d["read_lots"] is None else _lots_from_json(d["read_lots"]),
+        realized_at_lots=_decimal(d["realized_at_lots"]),
+        market_move=_decimal(d["market_move"]),
         move_complete=d["move_complete"],
     )
 
@@ -240,14 +247,20 @@ def _state_to_json(state: _State) -> str:
         {
             "view": asdict(state.view),
             "lots": _lots_to_json(state.lots),
+            "read_lots": None if state.read_lots is None else _lots_to_json(state.read_lots),
+            "realized_at_lots": state.realized_at_lots,
             "market_move": state.market_move,
             "move_complete": state.move_complete,
         }
     )
 
 
-def _baseline_to_json(basis: Basis, lots: list[_Lot]) -> str:
-    return _dumps({"basis": basis, "lots": _lots_to_json(lots)})
+def _baseline_to_json(
+    basis: Basis, lots: list[_Lot], carry: Decimal | None, carry_from: date | None
+) -> str:
+    return _dumps(
+        {"basis": basis, "lots": _lots_to_json(lots), "carry": carry, "carry_from": carry_from}
+    )
 
 
 # --- valuation ---------------------------------------------------------------------------
@@ -320,29 +333,38 @@ def _position_views(
     ]
 
 
+def _holdings(lots: list[Position] | list[_Lot]) -> set[tuple[str, str, Decimal, Decimal]]:
+    return {(lot.account_id, lot.symbol, lot.qty, lot.avg_cost) for lot in lots}
+
+
 def _market_move(
     positions: list[Position],
     views: list[PositionView],
     prior: list[_Lot],
     quotes: dict[str, Quote],
-) -> tuple[Decimal, bool]:
+) -> tuple[Decimal | None, bool]:
     """sum_now q*(P - a) - sum_prior p*(C - a0), and whether every symbol could be valued.
 
-    A symbol missing P or C is left out whole: half of its terms would be worse than neither.
+    With no P, the symbol is held flat at C. With no C, an unchanged symbol is left out, losing
+    only its day move; a changed one would leave realized P&L unmatched, so the sum is None.
     """
     prices = {v.symbol: v.price for v in views}
     move, complete = Decimal("0"), True
     for symbol in sorted({p.symbol for p in positions} | {lot.symbol for lot in prior}):
+        now = [p for p in positions if p.symbol == symbol]
         lots = [lot for lot in prior if lot.symbol == symbol]
         closes = [_prior_close(lot, quotes.get(symbol)) for lot in lots]
         price = prices.get(symbol)
-        if None in closes or (symbol in prices and price is None):
+        if None in closes or (now and price is None and not closes):
+            if _holdings(now) != _holdings(lots):
+                return None, False
             complete = False
             continue
+        if now and price is None:
+            price = closes[0]
+            complete = False
         move -= sum((lot.qty * (c - lot.avg_cost) for lot, c in zip(lots, closes)), Decimal("0"))
-        move += sum(
-            (p.qty * (price - p.avg_cost) for p in positions if p.symbol == symbol), Decimal("0")
-        )
+        move += sum((p.qty * (price - p.avg_cost) for p in now), Decimal("0"))
     return move, complete
 
 
@@ -374,10 +396,11 @@ def _record_day(
     day: date,
     baseline: DailyBaseline,
     realized: Decimal,
+    carry: Decimal,
     market_move: Decimal,
     move_complete: bool,
 ) -> None:
-    pnl = realized + market_move
+    pnl = realized + carry + market_move
     basis = json.loads(baseline.positions_json)["basis"]
     session.merge(
         DailyPnl(
@@ -460,9 +483,13 @@ class PortfolioService:
             # Quotes on a closed day have price == prior close, so recomputing would erase the
             # last session's P&L. Keep it; a first run has nothing to keep.
             is_session = _is_session(_ny_date(started))
+            if is_session:
+                self._ensure_baseline(day, fetched)
+            await self._finish_pending_closes()
+            if is_session:
+                await self._fill_carry(day)
             if self._state is None or is_session:
                 self._apply(fetched, day, is_session)
-            await self._finish_pending_closes()
             return self.view()
 
     def close_day(self, day: date) -> None:
@@ -504,34 +531,38 @@ class PortfolioService:
                     {
                         "day": day,
                         "lots": _lots_to_json(state.lots),
+                        "realized": state.realized_at_lots,
                         "market_move": state.market_move,
                         "move_complete": state.move_complete,
                     }
                 ),
             )
         )
-        if pending:
-            log.warning("Holding back the result for %s until realized P&L can be read", day)
-            session.execute(delete(DailyPnl).where(DailyPnl.day == day))
-        else:
+        if not pending and state.market_move is not None:
             _record_day(
                 session,
                 day,
                 baseline,
-                state.view.realized_broker,
+                state.realized_at_lots,
+                Decimal(json.loads(baseline.positions_json)["carry"]),
                 state.market_move,
                 state.move_complete,
             )
+            return True
+        log.warning("Holding back the result for %s: it cannot be final yet", day)
+        recorded = session.get(DailyPnl, day)
+        if recorded is not None:
+            recorded.complete = False
         return True
 
     async def _finish_pending_closes(self) -> None:
         with session_scope(self._engine) as session:
-            pending = session.scalars(
+            rows = session.scalars(
                 select(HoldingsSnapshot).where(HoldingsSnapshot.kind == CLOSED_PENDING)
             ).all()
-            days = {row.id: json.loads(row.payload_json)["day"] for row in pending}
-        for row_id, day_text in days.items():
-            day = date.fromisoformat(day_text)
+            days = {row.id: date.fromisoformat(json.loads(row.payload_json)["day"]) for row in rows}
+        for row_id, day in sorted(days.items(), key=lambda item: item[1]):
+            await self._fill_carry(day)
             try:
                 realized = await self._portfolio.get_realized_pnl(day)
             except Exception as exc:  # noqa: BLE001 - same boundary as _fetch
@@ -539,16 +570,58 @@ class PortfolioService:
                 continue
             with session_scope(self._engine) as session:
                 row = session.get(HoldingsSnapshot, row_id)
+                baseline = session.get(DailyBaseline, day)
+                if row is None or row.kind != CLOSED_PENDING or baseline is None:
+                    continue  # closed again while the read was in flight
+                carry = json.loads(baseline.positions_json)["carry"]
+                if carry is None:
+                    continue
                 stored = json.loads(row.payload_json)
-                _record_day(
-                    session,
-                    day,
-                    session.get(DailyBaseline, day),
-                    realized,
-                    Decimal(stored["market_move"]),
-                    stored["move_complete"],
-                )
+                if stored["realized"] is None:  # no read matched the lots, so this one has to
+                    stored["realized"] = str(realized)
+                    row.payload_json = json.dumps(stored)
+                if stored["market_move"] is not None:
+                    _record_day(
+                        session,
+                        day,
+                        baseline,
+                        Decimal(stored["realized"]),
+                        Decimal(carry),
+                        Decimal(stored["market_move"]),
+                        stored["move_complete"],
+                    )
                 row.kind = CLOSED
+
+    async def _fill_carry(self, day: date) -> None:
+        """Read the realized P&L booked after the baseline's lots and before `day`.
+
+        Stays unread if the read fails or the closing figure is not known yet; a later sync
+        retries. Only sessions are queried: other dates may have no realized P&L window.
+        """
+        with session_scope(self._engine) as session:
+            row = session.get(DailyBaseline, day)
+            if row is None:
+                return
+            stored = json.loads(row.positions_json)
+            if stored["carry"] is not None:
+                return
+            close_day = date.fromisoformat(stored["carry_from"])
+            closing = _closing_row(session, close_day)
+            saved = _decimal(json.loads(closing.payload_json)["realized"]) if closing else None
+        if saved is None:
+            return
+        last = _xnys().previous_session(day.isoformat())
+        sessions = _xnys().sessions_in_range(close_day.isoformat(), last)
+        try:
+            read = [await self._portfolio.get_realized_pnl(s.date()) for s in sessions]
+        except Exception as exc:  # noqa: BLE001 - same boundary as _fetch
+            self._status.failed(ROBINHOOD, exc)
+            return
+        with session_scope(self._engine) as session:
+            row = session.get(DailyBaseline, day)
+            if row is not None:
+                stored["carry"] = str(sum(read, Decimal("0")) - saved)
+                row.positions_json = json.dumps(stored)
 
     async def _fetch(self, day: date) -> _Fetched | None:
         """Read both sources. Any provider exception is a failed sync, whatever its type."""
@@ -588,20 +661,30 @@ class PortfolioService:
     def _apply(self, fetched: _Fetched, day: date, is_session: bool) -> None:
         equity = sum((a.equity for a in fetched.accounts), Decimal("0"))
         buying_power = sum((a.buying_power for a in fetched.accounts), Decimal("0"))
-        realized_failed = fetched.realized is None
-        realized = fetched.realized
-        if realized_failed and self._state and self._state.view.trading_day == day:
-            realized = self._state.view.realized_broker
+        last = self._state if self._state and self._state.view.trading_day == day else None
+        read = fetched.realized is not None
+        realized = fetched.realized if read else (last.view.realized_broker if last else None)
         with session_scope(self._engine) as session:
-            baseline = self._baseline(session, day, equity, fetched, is_session)
+            baseline = self._baseline(session, day, fetched, is_session)
             positions = _position_views(fetched.positions, fetched.quotes, baseline.lots)
             market_move, move_complete = _market_move(
                 fetched.positions, positions, baseline.lots, fetched.quotes
             )
+            prices = {p.symbol: p.price for p in positions}
+            lots = [
+                _Lot(p.account_id, p.symbol, p.qty, p.avg_cost, prices[p.symbol])
+                for p in fetched.positions
+            ]
+            read_lots = lots if read else (last.read_lots if last else None)
+            # Holdings changed while realized P&L was down, so the old figure no longer fits.
+            matched = read_lots is not None and _holdings(read_lots) == _holdings(lots)
+            realized_at_lots = realized if matched else None
+            known = (realized_at_lots, baseline.carry, market_move)
+            day_pnl = None if None in known else sum(known)
             open_day_pnl = sum(
                 (p.day_pnl for p in positions if p.day_pnl is not None), Decimal("0")
             )
-            day_pnl = None if realized is None else realized + market_move
+            realized_failed = not read or baseline.carry is None
             synced_at = self._clock()
             view = PortfolioView(
                 equity=equity,
@@ -623,54 +706,57 @@ class PortfolioService:
                 realized_failed=realized_failed,
                 unpriced_symbols=[p.symbol for p in positions if p.price is None],
                 day_pnl_complete=(
-                    not realized_failed
-                    and realized is not None
+                    day_pnl is not None
+                    and not realized_failed
                     and _is_complete(move_complete, baseline.basis, realized)
                 ),
                 baseline_approximate=baseline.basis == "approximate",
             )
-            prices = {p.symbol: p.price for p in positions}
-            lots = [
-                _Lot(p.account_id, p.symbol, p.qty, p.avg_cost, prices[p.symbol])
-                for p in fetched.positions
-            ]
-            state = _State(view, lots, market_move, move_complete)
+            state = _State(view, lots, read_lots, realized_at_lots, market_move, move_complete)
             session.add(
                 HoldingsSnapshot(ts=synced_at, kind="sync", payload_json=_state_to_json(state))
             )
         self._state = state
 
     def _baseline(
-        self, session: Session, day: date, equity: Decimal, fetched: _Fetched, is_session: bool
+        self, session: Session, day: date, fetched: _Fetched, is_session: bool
     ) -> _Baseline:
-        """The day's baseline, storing it on a session's first sync."""
         if not is_session:
-            return _Baseline(None, "first_run", _first_run_lots(fetched))
+            return _Baseline(None, "first_run", _first_run_lots(fetched), Decimal("0"))
         row = session.get(DailyBaseline, day)
-        if row is not None:
-            stored = json.loads(row.positions_json)
-            return _Baseline(row.equity, stored["basis"], _lots_from_json(stored["lots"]))
-        basis, lots = self._prior_state(session, day, fetched)
-        session.add(
-            DailyBaseline(day=day, equity=equity, positions_json=_baseline_to_json(basis, lots))
+        stored = json.loads(row.positions_json)
+        return _Baseline(
+            row.equity, stored["basis"], _lots_from_json(stored["lots"]), _decimal(stored["carry"])
         )
-        return _Baseline(equity, basis, lots)
 
-    def _prior_state(
-        self, session: Session, day: date, fetched: _Fetched
-    ) -> tuple[Basis, list[_Lot]]:
-        """Lots at the prior close, closing the prior session now if close_day never ran."""
-        prior_day = _xnys().previous_session(day.isoformat()).date()
-        closing = _closing_row(session, prior_day)
-        if closing is None and self._close(session, prior_day):
-            closing = _closing_row(session, prior_day)
-        if closing is not None:
-            return "closing", _lots_from_json(json.loads(closing.payload_json)["lots"])
-        earlier = session.scalar(select(DailyBaseline.day).where(DailyBaseline.day < day).limit(1))
-        if earlier is None:
-            return "first_run", _first_run_lots(fetched)
-        log.warning("No sync on %s: treating current positions as held overnight", prior_day)
-        return "approximate", _first_run_lots(fetched)
+    def _ensure_baseline(self, day: date, fetched: _Fetched) -> None:
+        """Take the day's baseline on a session's first sync, closing the last session if needed."""
+        with session_scope(self._engine) as session:
+            if session.get(DailyBaseline, day) is not None:
+                return
+            equity = sum((a.equity for a in fetched.accounts), Decimal("0"))
+            last_day = session.scalar(
+                select(DailyBaseline.day)
+                .where(DailyBaseline.day < day)
+                .order_by(DailyBaseline.day.desc())
+                .limit(1)
+            )
+            closing = None
+            if last_day is not None:
+                closing = _closing_row(session, last_day)
+                if closing is None and self._close(session, last_day):
+                    closing = _closing_row(session, last_day)
+            if closing is not None:
+                expected = _xnys().previous_session(day.isoformat()).date()
+                basis = "closing" if last_day == expected else "approximate"
+                lots = _lots_from_json(json.loads(closing.payload_json)["lots"])
+                payload = _baseline_to_json(basis, lots, None, last_day)
+            else:
+                basis = "first_run" if last_day is None else "approximate"
+                payload = _baseline_to_json(basis, _first_run_lots(fetched), Decimal("0"), None)
+            if basis == "approximate":
+                log.warning("No sync since %s: the baseline for %s is approximate", last_day, day)
+            session.add(DailyBaseline(day=day, equity=equity, positions_json=payload))
 
     def _is_stale(self, state: _State, now: datetime) -> bool:
         if not _market_open(now):
