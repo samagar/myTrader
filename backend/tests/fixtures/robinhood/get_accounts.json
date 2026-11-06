@@ -1,0 +1,46 @@
+{
+  "content": [],
+  "is_error": false,
+  "result_type": "synthetic",
+  "structured_content": {
+    "data": {
+      "accounts": [
+        {
+          "account_number": "TESTACCT01",
+          "affiliate": "synthetic",
+          "agentic_allowed": true,
+          "brokerage_account_type": "synthetic_type",
+          "deactivated": false,
+          "is_default": true,
+          "management_type": "self",
+          "nickname": "Synthetic One",
+          "option_level": "none",
+          "permanently_deactivated": false,
+          "rhc_account_number": "000000001",
+          "rhs_account_number": "000000002",
+          "state": "active",
+          "type": "margin",
+          "unsettled_funds": "0.00"
+        },
+        {
+          "account_number": "90000002",
+          "affiliate": "synthetic",
+          "agentic_allowed": false,
+          "brokerage_account_type": "synthetic_type",
+          "deactivated": false,
+          "is_default": false,
+          "management_type": "self",
+          "nickname": "Synthetic Two",
+          "option_level": "none",
+          "permanently_deactivated": false,
+          "rhc_account_number": "000000001",
+          "rhs_account_number": "000000002",
+          "state": "active",
+          "type": "margin",
+          "unsettled_funds": "0.00"
+        }
+      ]
+    },
+    "guide": "Synthetic fixture; every value here is invented."
+  }
+}
