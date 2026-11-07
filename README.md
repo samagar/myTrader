@@ -68,7 +68,7 @@ optimistic, most of all for swing longs. Run the tests, which only read market d
 ```
 
 The first run, on 6 November 2026, passed no setup, so the real app shows no new signals for now.
-See [the results](docs/backtests/2026-11-06-first-run.md).
+See [the results](docs/backtests/2026-11-06-first-run.md) and [the retest with live filters](docs/backtests/2026-11-07-live-filters.md).
 
 - **Paper mode is on by default.** Signals are labelled Practice. Only you can turn it off, in
   Settings, and it's worth comparing 2 to 4 weeks of live results with the backtests first.

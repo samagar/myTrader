@@ -6,7 +6,7 @@ setup; a test proves this finds the same triggers as stepping every bar. A step 
 bar, with `now` at its end, so an unfinished bar is never seen. Bars and volume history come from
 one feed, so relative volume compares like with like."""
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -14,7 +14,9 @@ from typing import Literal
 from mytrader.config import Settings
 from mytrader.engine.bar_cache import BarCache
 from mytrader.engine.indicators import NY
+from mytrader.engine.regime import Regime
 from mytrader.engine.risk import RiskPlan, plan_trade
+from mytrader.engine.score import score
 from mytrader.engine.signals import _r_multiple, step
 from mytrader.engine.setups import (
     RVOL_MAX_SESSIONS,
@@ -39,6 +41,7 @@ MINUTE = timedelta(minutes=1)
 DAY = timedelta(days=1)
 
 Outcome = Literal["target", "stop", "timeout"]
+Market = Callable[[datetime], tuple[Regime | None, Decimal | None]]  # the regime and SPY change then
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,8 @@ class TradeResult:
     exit_at: datetime
     r_multiple: Decimal
     outcome: Outcome
+    score: int | None = None  # set when the replay is given a market
+    gap_pct: Decimal | None = None  # size of the opening gap, either way
 
 
 @dataclass
@@ -97,6 +102,19 @@ def _liquid(past: list[Bar]) -> bool:
     return sum((b.close * b.volume for b in recent), Decimal(0)) / HISTORY_SESSIONS >= MIN_AVG_DOLLAR_VOLUME
 
 
+def _gap_pct(session: list[Bar], past: list[Bar]) -> Decimal | None:
+    return abs(session[0].open / past[-1].close - 1) * 100 if past and past[-1].close else None
+
+
+def _scored(result: TradeResult | None, trigger, plan: RiskPlan, ctx, market: Market | None) -> TradeResult | None:
+    """Scores a trade as the live scan would, facts unknown. None drops it, as live does."""
+    if result is None or market is None:
+        return result
+    regime, spy = market(ctx.now)
+    scored = score(trigger, plan, ctx, regime, UNKNOWN, spy)
+    return None if scored is None else replace(result, score=scored.score)
+
+
 def _sessions(bars: list[Bar]) -> dict:
     days: dict = {}
     for bar in sorted(bars, key=lambda b: b.ts):
@@ -111,7 +129,10 @@ def replay_intraday(
     daily: list[Bar],
     settings: Settings,
     on_trigger: Callable[[datetime], None] | None = None,
+    market: Market | None = None,
+    min_gap_pct: Decimal | None = None,
 ) -> list[TradeResult]:
+    """With min_gap_pct, only sessions that opened with a gap that size, as the in-play list does."""
     days = _sessions(bars_1m)
     order = sorted(days)
     daily = sorted(daily, key=lambda b: b.ts)
@@ -125,6 +146,9 @@ def replay_intraday(
         curves[day] = session_volume_curve(days[day])
         past = [b for b in daily if b.ts.astimezone(NY).date() < day][-DAILY_WINDOW:]
         if not _liquid(past):
+            continue
+        gap = _gap_pct(days[day], past)
+        if min_gap_pct is not None and (gap is None or gap < min_gap_pct):
             continue
         scan = build_context(symbol, close, days[day], [], history)
         index = first_trigger_bar(setup, scan)
@@ -141,13 +165,15 @@ def replay_intraday(
         plan = plan_trade(trigger, ctx, EQUITY, UNKNOWN, settings)
         if plan is None:
             continue
-        result = simulate(trigger.side, plan, scan.bars_1m[index + 1:], now)
+        result = _scored(simulate(trigger.side, plan, scan.bars_1m[index + 1:], now), trigger, plan, ctx, market)
         if result is not None:
-            results.append(result)
+            results.append(replace(result, gap_pct=gap))
     return results
 
 
-def replay_swing(setup: str, symbol: str, daily: list[Bar], settings: Settings) -> list[TradeResult]:
+def replay_swing(
+    setup: str, symbol: str, daily: list[Bar], settings: Settings, market: Market | None = None
+) -> list[TradeResult]:
     bars = sorted(daily, key=lambda b: b.ts)
     side = "long" if setup.endswith("long") else "short"
     results: list[TradeResult] = []
@@ -163,7 +189,7 @@ def replay_swing(setup: str, symbol: str, daily: list[Bar], settings: Settings) 
         plan = None if trigger is None else plan_trade(trigger, ctx, EQUITY, UNKNOWN, settings)
         if plan is None:
             continue
-        result = simulate(side, plan, bars[i + 1: i + 1 + SWING_SESSIONS], close, DAY)
+        result = _scored(simulate(side, plan, bars[i + 1: i + 1 + SWING_SESSIONS], close, DAY), trigger, plan, ctx, market)
         if result is not None:
             results.append(result)
     return results
