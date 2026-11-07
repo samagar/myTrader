@@ -433,7 +433,7 @@ test("empty state explains a setup must pass testing first", ...)
 
 - [ ] **Step 1: Write the e2e test:** replay a recorded session through the real engine with fakes and assert one signal is created, resolved and appears in `/api/record`, with no duplicates after a mid-session restart.
 - [ ] **Step 2: Run, expect FAIL, then fix until PASS.**
-- [ ] **Step 3: Run backtests:** `cd backend && .venv/bin/python -m mytrader.backtest --setup all`. Record each setup's stats in a docs table. **A setup with non-positive expectancy stays off, and that's a valid result: report it plainly.**
+- [x] **Step 3: Run backtests:** `cd backend && .venv/bin/python -m mytrader.backtest --setup all`. Record each setup's stats in a docs table. **A setup with non-positive expectancy stays off, and that's a valid result: report it plainly.**
 - [ ] **Step 4: Run both suites.** Expected: all pass.
 - [ ] **Step 5: Commit:** `feat: add signal end-to-end check and backtest results`
 - [ ] **Step 6: Live paper run with the user,** for 2–4 weeks. Compare live results with backtests per setup before paper mode goes off.
