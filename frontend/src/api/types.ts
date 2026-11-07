@@ -199,7 +199,7 @@ export interface RecordView {
   you: SetupStats;
   sonnet_agreed: SetupStats;
   sonnet_disagreed: SetupStats;
-  setups: Record<string, { live: boolean; backtest: SetupStats | null; recent: SetupStats }>;
+  setups: Record<string, { live: boolean; practice?: boolean; backtest: SetupStats | null; recent: SetupStats }>;
   paused: string[];
 }
 

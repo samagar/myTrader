@@ -38,7 +38,7 @@ export function Trade({ live }: { live: LiveState }) {
           <div className="stack">
             <SignalList signals={shown} selected={selected?.id ?? null} onSelect={setPicked} />
             {shown.length === 0 && (
-              <p className="card lbl">No signals here yet. A setup must pass testing on past data before it can go live.</p>
+              <p className="card lbl">No signals yet. One unproven rule runs in Practice: opening range longs on stocks that gapped 3% or more, scoring 80 or above. Expect about two a week. Other setups stay off until they pass testing.</p>
             )}
           </div>
           {selected ? <SignalDetail key={selected.id} signal={selected} /> : <div />}

@@ -12,6 +12,9 @@ from mytrader.portfolio.tables import DecimalText, UtcDateTime
 
 MIN_TRADES = 100
 MIN_EXPECTANCY = Decimal("0.05")  # a margin: tests on today's survivors run a little optimistic
+# Rules that haven't proven an edge but may run in Practice mode only, to build a live record.
+# See docs/backtests/2026-11-07-live-filters.md. setup -> (minimum opening gap %, minimum score)
+PRACTICE_RULES = {"orb_long": (Decimal("3"), 80)}
 
 
 class SetupStatsRow(Base):

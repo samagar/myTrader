@@ -40,7 +40,7 @@ from anthropic import AsyncAnthropic
 from mytrader.ai.opinion import SecondOpinion
 from mytrader.engine.bar_cache import BarCache
 from mytrader.engine.guardrails import Guard, evaluate
-from mytrader.engine.setup_stats import SetupStatsRow, is_live_allowed, load_stats
+from mytrader.engine.setup_stats import PRACTICE_RULES, SetupStatsRow, is_live_allowed, load_stats
 from mytrader.engine.setups import SETUPS
 from mytrader.engine.engine import SignalEngine
 from mytrader.engine.scanner import Scanner
@@ -415,6 +415,10 @@ class Container:
         setups = {
             name: {
                 "live": is_live_allowed(self.engine, name) and name not in paused,
+                "practice": (
+                    name in PRACTICE_RULES and self.settings.signals.paper_mode and name not in paused
+                    and not is_live_allowed(self.engine, name)
+                ),
                 "backtest": load_stats(self.engine, name),
                 "recent": self.signals.record(setup=name),
             }

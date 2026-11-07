@@ -344,3 +344,52 @@ async def test_signals_left_open_are_walked_through_missed_days(db):
     later = datetime(2026, 11, 9, 15, 0, tzinfo=timezone.utc)
     await e._catch_up(later)
     assert e._store.get(s.id).state == "target"
+
+
+# --- the one Practice rule -------------------------------------------------------------------
+
+class GapFeed(Feed):
+    """Yesterday closed at 96, so today's 100 open is a gap of over 4%, on heavy volume."""
+
+    async def intraday(self, symbols, timeframe, start, end):
+        return {s: minute_bars(s, volume=5000) for s in symbols}
+
+    async def daily(self, symbols, timeframe, start, end):
+        return {
+            s: [Bar(b.symbol, b.ts, b.open, b.high, b.low, D(96), b.volume) for b in daily_bars(s)]
+            for s in symbols
+        }
+
+
+def practice(db, feed, label="Trend up", paper=True):
+    engine = build(db, feed=feed)
+    engine._regime = SimpleNamespace(last=SimpleNamespace(label=label))
+    engine._settings = Settings(signals={"paper_mode": paper})
+    return engine
+
+
+async def test_the_practice_rule_signals_on_a_gap_with_a_high_score(db):
+    made = await practice(db, GapFeed()).scan(SCAN)
+    assert [(s.setup, s.paper) for s in made] == [(GOOD, True)] and made[0].score >= 80
+
+
+async def test_the_practice_rule_needs_a_gap(db):
+    assert await practice(db, Feed()).scan(SCAN) == []
+
+
+async def test_the_practice_rule_needs_a_high_score(db):
+    assert await practice(db, GapFeed(), label="Trend down").scan(SCAN) == []
+
+
+async def test_the_practice_rule_never_runs_with_practice_mode_off(db):
+    assert await practice(db, GapFeed(), paper=False).scan(SCAN) == []
+
+
+async def test_a_paused_setup_stays_off_under_the_practice_rule(db):
+    e = practice(db, GapFeed())
+    e.paused_setups = lambda: [GOOD]
+    assert await e.scan(SCAN) == []
+
+
+async def test_only_opening_range_longs_get_the_practice_rule(db):
+    assert practice(db, GapFeed())._usable(list(SETUPS)) == [GOOD]

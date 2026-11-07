@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -17,7 +18,7 @@ from mytrader.db import Base
 from mytrader.engine.guardrails import Guard, evaluate
 from mytrader.engine.risk import plan_trade
 from mytrader.engine.score import score
-from mytrader.engine.setup_stats import SetupStatsRow, is_live_allowed, load_stats
+from mytrader.engine.setup_stats import PRACTICE_RULES, SetupStatsRow, is_live_allowed, load_stats
 from mytrader.engine.setups import RVOL_MAX_SESSIONS, SETUPS, base_candidate, build_context, session_volume_curve
 from mytrader.engine.signals import Signal, SignalStore
 from mytrader.models import Bar, Quote
@@ -88,7 +89,18 @@ class SignalEngine:
 
     def _usable(self, setups: list[str]) -> list[str]:
         paused = set(self.paused_setups())
-        return [s for s in setups if s not in paused and is_live_allowed(self._db, s)]
+        return [s for s in setups if s not in paused and (is_live_allowed(self._db, s) or self._practice(s))]
+
+    def _practice(self, setup: str) -> bool:
+        return self._settings.signals.paper_mode and setup in PRACTICE_RULES
+
+    @staticmethod
+    def _meets_practice_rule(setup: str, ctx, score_: int) -> bool:
+        min_gap, min_score = PRACTICE_RULES[setup]
+        if not ctx.bars_1m or ctx.prior is None or not ctx.prior.close:
+            return False
+        gap = abs(ctx.bars_1m[0].open / ctx.prior.close - 1) * 100
+        return gap >= min_gap and score_ >= min_score
 
     def guard(self, now: datetime) -> Guard | None:
         return None if self._goals is None else evaluate(self._goals(), self._store, now, self._settings)
@@ -178,6 +190,10 @@ class SignalEngine:
             scored = score(trigger, plan, ctx, self._regime.last, facts, spy, self._beating_backtest(name))
             if scored is None or scored.score < floor:
                 continue
+            if not is_live_allowed(self._db, name):  # here only by a Practice rule
+                if not self._meets_practice_rule(name, ctx, scored.score):
+                    continue
+                plan = replace(plan, warnings=[*plan.warnings, "Unproven rule: Practice only"])
             signal = self._store.add(symbol, trigger, plan, scored, self._settings.signals.paper_mode)
             if signal is not None:
                 self._open_symbols.add(symbol)

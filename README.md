@@ -67,7 +67,8 @@ optimistic, most of all for swing longs. Run the tests, which only read market d
 .venv/bin/python -m mytrader.backtest --setup all
 ```
 
-The first run, on 6 November 2026, passed no setup, so the real app shows no new signals for now.
+The first run, on 6 November 2026, passed no setup. One unproven rule runs in Practice mode only, to
+build a live record: opening range longs on a gap of 3% or more, with a score of 80 or above.
 See [the results](docs/backtests/2026-11-06-first-run.md) and [the retest with live filters](docs/backtests/2026-11-07-live-filters.md).
 
 - **Paper mode is on by default.** Signals are labelled Practice. Only you can turn it off, in

@@ -24,8 +24,8 @@ export function TrackRecord() {
             {Object.entries(loaded.data.setups).map(([name, s]) => (
               <li key={name} className="setup-row">
                 <span>{setupName(name)} {name.endsWith("short") ? "(short)" : "(long)"}</span>
-                <span className={s.live ? "up" : "lbl"}>
-                  {loaded.data.paused.includes(name) ? "Paused" : s.live ? "Live" : s.backtest ? "No edge" : "Not tested"}
+                <span className={s.live || s.practice ? "up" : "lbl"}>
+                  {loaded.data.paused.includes(name) ? "Paused" : s.live ? "Live" : s.practice ? "Practice" : s.backtest ? "No edge" : "Not tested"}
                 </span>
               </li>
             ))}
