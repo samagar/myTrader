@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from mytrader.backtest.runner import run_backtest
 from mytrader.backtest.stats import summarize
 from mytrader.config import REPO_ROOT, load_settings
+from mytrader.container import database_url
 from mytrader.db import Base, make_engine
 from mytrader.engine.bar_cache import BarCache
 from mytrader.engine.setup_stats import MIN_TRADES, is_live_allowed, save_stats
@@ -20,6 +21,11 @@ from mytrader.providers.alpaca_assets import AlpacaAssets
 INTRADAY_SYMBOLS = 100
 INTRADAY_DAYS = 365
 SWING_START = datetime(2016, 1, 1, tzinfo=timezone.utc)
+
+
+def results_database(settings) -> str:
+    """The app's own database, wherever this is run from: the gate reads results there."""
+    return database_url(settings.database_url)
 
 
 def pick_symbols(members: list[UniverseMember], setup: str) -> list[str]:
@@ -46,7 +52,7 @@ async def _members(settings, engine, cache: BarCache, now: datetime) -> list[Uni
 
 async def main(setups: list[str]) -> None:
     settings = load_settings()
-    engine = make_engine(settings.database_url)
+    engine = make_engine(results_database(settings))
     Base.metadata.create_all(engine)
     provider = AlpacaProvider(settings.alpaca_api_key, settings.alpaca_api_secret, settings.market.history_feed)
     cache = BarCache(REPO_ROOT / "data" / "bars", provider)

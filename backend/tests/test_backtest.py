@@ -281,3 +281,11 @@ def test_a_name_too_thin_at_the_time_is_not_tested():
     minutes, daily = history()
     thin = [Bar(b.symbol, b.ts, b.open, b.high, b.low, b.close, 100) for b in daily]
     assert replay_intraday("orb_long", "X", minutes, thin, S) == []
+
+
+def test_backtest_writes_to_the_same_database_the_app_reads():
+    from mytrader.backtest.__main__ import results_database
+    from mytrader.container import database_url
+
+    assert results_database(S) == database_url(S.database_url)
+    assert "/data/mytrader.db" in results_database(S) and results_database(S) != S.database_url
