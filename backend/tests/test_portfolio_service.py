@@ -1775,3 +1775,37 @@ async def test_a_missing_price_is_logged_once_not_every_sync(
     await service.sync()
     await service.sync()
     assert sum("No price for" in r.getMessage() for r in caplog.records) == 1
+
+
+# --- ignored symbols --------------------------------------------------------------------------
+
+IGNORING = Settings(market={"ignored_symbols": ["ZYNE^"]})
+
+
+def with_zyne(fake_portfolio):
+    fake_portfolio.positions = [position(), position("ZYNE^", qty="5", avg_cost="1")]
+
+
+async def test_an_ignored_symbol_is_left_out_of_the_portfolio(engine, fake_portfolio, fake_quotes, status, clock):
+    with_zyne(fake_portfolio)
+    view = await PortfolioService(engine, fake_portfolio, fake_quotes, status, IGNORING, clock=clock).sync()
+    assert [p.symbol for p in view.positions] == ["AAPL"] and view.unpriced_symbols == []
+
+
+async def test_a_symbol_not_ignored_still_counts_as_unpriced(service, fake_portfolio):
+    with_zyne(fake_portfolio)
+    assert (await service.sync()).unpriced_symbols == ["ZYNE^"]
+
+
+async def test_an_ignored_symbol_in_yesterdays_close_leaves_todays_pnl_complete(
+    make_service, engine, fake_portfolio, fake_quotes, status, clock
+):
+    with_zyne(fake_portfolio)
+    before = make_service()  # Thursday, before it was ignored
+    await before.sync()
+    before.close_day(THU)
+    clock.now = FRI_10AM_ET
+    service = PortfolioService(engine, fake_portfolio, fake_quotes, status, IGNORING, clock=clock)
+    view = await service.sync()
+    assert view.day_pnl is not None and view.day_pnl_complete and view.unpriced_symbols == []
+    assert "ZYNE^" not in service._prior_symbols(FRI_10AM_ET.date())

@@ -80,6 +80,7 @@ class AI(BaseModel):
 class Market(BaseModel):
     stale_after_seconds: int = 60
     history_feed: Literal["sip", "iex"] = "sip"  # bars; recent SIP is auto-replaced by IEX
+    ignored_symbols: list[str] = []  # holdings with no market price, left out of the portfolio
 
 
 class Server(BaseModel):

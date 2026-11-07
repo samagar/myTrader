@@ -521,6 +521,7 @@ class PortfolioService:
         self._quotes = quote_provider
         self._status = status
         self._stale_after = timedelta(seconds=settings.market.stale_after_seconds)
+        self._ignored = set(settings.market.ignored_symbols)
         self._clock = clock
         self._lock = asyncio.Lock()
         Base.metadata.create_all(
@@ -777,7 +778,10 @@ class PortfolioService:
             accounts = await self._portfolio.get_accounts()
             if not accounts:
                 raise ProviderError("Robinhood returned no accounts")
-            positions = [p for p in await self._portfolio.get_positions() if p.qty != 0]
+            positions = [
+                p for p in await self._portfolio.get_positions()
+                if p.qty != 0 and p.symbol not in self._ignored
+            ]
         except Exception as exc:  # noqa: BLE001 - includes ToolNotAllowed, not a ProviderError
             self._status.failed(ROBINHOOD, exc)
             return None
@@ -803,8 +807,8 @@ class PortfolioService:
         with session_scope(self._engine) as session:
             row = session.get(DailyBaseline, day)
             if row is not None:
-                return {lot["symbol"] for lot in json.loads(row.positions_json)["lots"]}
-        return {lot.symbol for lot in self._state.lots} if self._state else set()
+                return {lot["symbol"] for lot in json.loads(row.positions_json)["lots"]} - self._ignored
+        return {lot.symbol for lot in self._state.lots} - self._ignored if self._state else set()
 
     def _apply_closed(self, fetched: _Fetched, day: date) -> None:
         """A closed day's sync: fresh balances and holdings, with P&L left as it stands.
@@ -904,8 +908,12 @@ class PortfolioService:
         row = session.get(DailyBaseline, day)
         stored = json.loads(row.positions_json)
         return _Baseline(
-            row.equity, stored["basis"], _lots_from_json(stored["lots"]), _decimal(stored["carry"])
+            row.equity, stored["basis"], self._kept(_lots_from_json(stored["lots"])), _decimal(stored["carry"])
         )
+
+    def _kept(self, lots: list[_Lot]) -> list[_Lot]:
+        """Stored lots may hold a symbol ignored since they were saved."""
+        return [lot for lot in lots if lot.symbol not in self._ignored]
 
     def _ensure_baseline(self, day: date, fetched: _Fetched) -> None:
         """Take the day's baseline on a session's first sync, closing the last session if needed."""
@@ -927,7 +935,7 @@ class PortfolioService:
             if closing is not None:
                 expected = _xnys().previous_session(day.isoformat()).date()
                 basis = "closing" if last_day == expected else "approximate"
-                lots = _lots_from_json(json.loads(closing.payload_json)["lots"])
+                lots = self._kept(_lots_from_json(json.loads(closing.payload_json)["lots"]))
                 payload = _baseline_to_json(basis, lots, None, last_day)
             else:
                 basis = "first_run" if last_day is None else "approximate"
