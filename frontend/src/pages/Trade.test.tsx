@@ -110,9 +110,9 @@ describe("signals", () => {
     expect(screen.getByRole("button", { name: "Ask Sonnet" })).toBeInTheDocument();
   });
 
-  test("says the news check is still to come", () => {
+  test("says the live signal does not use news", () => {
     view([signal()]);
-    expect(screen.getByText(/News check arrives in a later phase/)).toBeInTheDocument();
+    expect(screen.getByText(/does not use news/)).toBeInTheDocument();
   });
 });
 
@@ -148,9 +148,9 @@ describe("guard", () => {
 });
 
 describe("empty and side panels", () => {
-  test("empty state explains a setup must pass testing first", async () => {
+  test("empty state explains only tested setups are shown", async () => {
     view([]);
-    expect(await screen.findByText(/pass testing/)).toBeInTheDocument();
+    expect(await screen.findByText(/passed testing/)).toBeInTheDocument();
   });
 
   test("in play list shows change and volume", () => {

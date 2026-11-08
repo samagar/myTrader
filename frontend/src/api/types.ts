@@ -231,3 +231,55 @@ export interface AiUsageView {
   budget_used_pct: Percent;
   can_spend: "ok" | "warn" | "paused";
 }
+
+export interface Reading { name: string; value: string; stance: "bull" | "bear" | "neutral"; note: string }
+
+export interface NewsItem {
+  id?: string;
+  symbols?: string[];
+  title: string;
+  source: string;
+  url: string;
+  ts: string;
+  catalyst: string | null;
+  lean: "bullish" | "bearish" | "neutral";
+}
+
+export interface MorningEntry {
+  symbol: string;
+  side: "buy" | "short" | "watch";
+  style: "day" | "swing";
+  conviction: number;
+  close: string;
+  change_pct: string;
+  atr_pct: string;
+  two_pct_days: string;
+  support: string;
+  resistance: string;
+  as_of: string;
+  news_lean: "bullish" | "bearish" | "neutral";
+  why: string[];
+  against: string[];
+  source: "scan" | "watchlist";
+  readings: Reading[];
+  news: NewsItem[];
+}
+
+export interface MorningView {
+  as_of: string | null;
+  picks: MorningEntry[];
+  watchlist: MorningEntry[];
+  no_data?: string[];
+  building: boolean;
+}
+
+export interface TechnicalsView {
+  symbol: string;
+  as_of: string;
+  close: string;
+  atr_pct: string;
+  two_pct_days: string;
+  support: string;
+  resistance: string;
+  readings: Reading[];
+}

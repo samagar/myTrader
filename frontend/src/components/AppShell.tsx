@@ -4,10 +4,12 @@ import { Home } from "../pages/Home";
 import { Portfolio } from "../pages/Portfolio";
 import { Settings } from "../pages/Settings";
 import { Trade } from "../pages/Trade";
+import { useTheme } from "../lib/theme";
+import { NewsDrawer } from "./NewsDrawer";
 
 const TABS = [
-  { id: "home", label: "Home" },
   { id: "trade", label: "Trade" },
+  { id: "home", label: "Home" },
   { id: "portfolio", label: "Portfolio" },
   { id: "settings", label: "Settings" },
 ] as const;
@@ -15,7 +17,7 @@ type TabId = (typeof TABS)[number]["id"];
 
 function tabFromHash(): TabId {
   const id = window.location.hash.replace(/^#/, "");
-  return TABS.find((t) => t.id === id)?.id ?? "home";
+  return TABS.find((t) => t.id === id)?.id ?? "trade";
 }
 
 type Tone = "ok" | "warn" | "bad";
@@ -65,6 +67,8 @@ function Page({ tab, live }: { tab: TabId; live: LiveState }) {
 
 export function AppShell({ live }: { live: LiveState }) {
   const [tab, setTab] = useState<TabId>(tabFromHash);
+  const [theme, toggleTheme] = useTheme();
+  const [news, setNews] = useState(() => window.innerWidth >= 1200);
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash());
@@ -84,6 +88,10 @@ export function AppShell({ live }: { live: LiveState }) {
         <span className="brand">myTrader</span>
         <div className="topbar-right">
           {live.status?.demo && <span className="pill demo">Demo data</span>}
+          <button type="button" className="icon-btn" aria-pressed={news} onClick={() => setNews((n) => !n)}>News</button>
+          <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
+            {theme === "dark" ? "Light" : "Dark"}
+          </button>
           <span className="pill" data-tone={pill.tone} data-testid="source-pill">
             <span className="dot" aria-hidden="true" />
             {pill.text}
@@ -104,7 +112,10 @@ export function AppShell({ live }: { live: LiveState }) {
         ))}
       </nav>
       <Banners live={live} />
-      <Page tab={tab} live={live} />
+      <div className="with-drawer">
+        <div className="main-col"><Page tab={tab} live={live} /></div>
+        {news && <NewsDrawer onClose={() => setNews(false)} />}
+      </div>
     </div>
   );
 }

@@ -157,3 +157,61 @@ async def reconnect(request: Request) -> Any:
     container.sync_soon()
     await container.publish("status")
     return {"command": command}
+
+
+class WatchBody(BaseModel):
+    symbol: str
+
+
+@router.get("/watchlist")
+async def watchlist(request: Request) -> Any:
+    return _container(request).watchlist.symbols()
+
+
+@router.post("/watchlist")
+async def watch_add(request: Request, body: WatchBody) -> Any:
+    container = _container(request)
+    try:
+        container.watchlist.add(body.symbol)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    if container.morning:
+        container.morning.invalidate()
+    return container.watchlist.symbols()
+
+
+@router.delete("/watchlist/{symbol}")
+async def watch_remove(request: Request, symbol: str) -> Any:
+    container = _container(request)
+    container.watchlist.remove(symbol)
+    if container.morning:
+        container.morning.invalidate()
+    return container.watchlist.symbols()
+
+
+@router.get("/morning")
+async def morning(request: Request) -> Any:
+    service = _container(request).morning
+    if service is None:
+        return {"as_of": None, "picks": [], "watchlist": [], "building": False}
+    return to_json(service.view())
+
+
+@router.get("/technicals/{symbol}")
+async def technicals(request: Request, symbol: str) -> Any:
+    service = _container(request).morning
+    result = await service.technicals(symbol.upper()) if service else None
+    if result is None:
+        raise HTTPException(404, detail="Not enough price history for that symbol.")
+    return to_json(result)
+
+
+@router.get("/news")
+async def news(request: Request) -> Any:
+    service = _container(request).morning
+    rows = await service.headlines() if service else []
+    return to_json([
+        {"id": h.id, "symbols": h.symbols, "title": h.title, "source": h.source, "url": h.url,
+         "ts": h.ts, "catalyst": h.catalyst, "lean": h.lean}
+        for h in rows
+    ])

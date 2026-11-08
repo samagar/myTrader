@@ -34,16 +34,16 @@ beforeEach(() => {
 });
 
 describe("AppShell", () => {
-  test("nav has Home, Trade, Portfolio and Settings", () => {
+  test("nav has Trade, Home, Portfolio and Settings", () => {
     render(<AppShell live={live()} />);
     const nav = screen.getByRole("navigation", { name: /main/i });
     const names = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
-    expect(names).toEqual(["Home", "Trade", "Portfolio", "Settings"]);
+    expect(names).toEqual(["Trade", "Home", "Portfolio", "Settings"]);
   });
 
   test("tabs switch the page and mark the current one", () => {
     render(<AppShell live={live()} />);
-    expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Trade" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");

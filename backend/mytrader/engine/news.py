@@ -1,0 +1,116 @@
+"""Headlines per stock, tagged by keyword rules. No AI: a catalyst and a lean (bullish, bearish
+or neutral) come from the wording, so it is fast, free and explainable."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+log = logging.getLogger(__name__)
+
+# (catalyst, lean, words). First match sets the catalyst; every match adds to the lean.
+RULES: list[tuple[str, int, tuple[str, ...]]] = [
+    ("Upgrade", 2, ("upgrade", "raised to buy", "initiated with buy", "initiates coverage with buy", "price target raised", "raises price target", "outperform")),
+    ("Downgrade", -2, ("downgrade", "cut to sell", "price target cut", "lowers price target", "underperform")),
+    ("Earnings", 0, ("earnings", "eps", "quarterly results", "q1 ", "q2 ", "q3 ", "q4 ")),
+    ("Guidance", 0, ("guidance", "outlook", "forecast")),
+    ("Beat", 2, ("beats", "tops estimates", "above estimates", "record revenue", "raises guidance", "raises outlook", "raised guidance", "surges", "soars", "jumps")),
+    ("Miss", -2, ("misses", "below estimates", "cuts guidance", "lowers guidance", "cut guidance", "plunges", "tumbles", "slides", "sinks")),
+    ("FDA", 0, ("fda", "phase 3", "phase 2", "clinical trial")),
+    ("Approval", 2, ("approval", "approved", "clears", "positive data", "met primary endpoint")),
+    ("Rejection", -2, ("rejects", "rejected", "complete response letter", "failed to meet", "halts trial")),
+    ("Deal", 0, ("acquire", "acquisition", "merger", "buyout", "takeover")),
+    ("Contract", 2, ("wins contract", "awarded", "partnership", "new contract")),
+    ("Legal", -2, ("lawsuit", "sec investigation", "probe", "subpoena", "fraud", "recall", "class action")),
+    ("Offering", -2, ("public offering", "stock offering", "share offering", "dilution", "secondary offering")),
+    ("Buyback", 2, ("buyback", "repurchase", "special dividend", "raises dividend")),
+    ("Leadership", 0, ("ceo", "cfo", "resigns", "steps down")),
+]
+MAX_AGE = timedelta(hours=48)
+CACHE_FOR = timedelta(minutes=5)
+
+
+@dataclass(frozen=True)
+class Headline:
+    id: str
+    symbols: list[str]
+    title: str
+    source: str
+    url: str
+    ts: datetime
+    catalyst: str | None
+    lean: str  # bullish | bearish | neutral
+
+
+def classify(title: str) -> tuple[str | None, str]:
+    text = f" {title.lower()} "
+    catalyst, score = None, 0
+    for name, lean, words in RULES:
+        if any(w in text for w in words):
+            catalyst = catalyst or name
+            score += lean
+    return catalyst, "bullish" if score > 0 else "bearish" if score < 0 else "neutral"
+
+
+def symbol_lean(headlines: list[Headline]) -> float:
+    """-1..+1 from the recent headlines about one stock; newer ones count more."""
+    if not headlines:
+        return 0.0
+    now = max(h.ts for h in headlines)
+    total = 0.0
+    for h in headlines:
+        weight = 1.0 if now - h.ts < timedelta(hours=12) else 0.5
+        total += weight * {"bullish": 1, "bearish": -1, "neutral": 0}[h.lean]
+    return max(-1.0, min(1.0, total / 2))
+
+
+class NewsFeed:
+    """Alpaca's news for a set of symbols, cached for a few minutes."""
+
+    def __init__(self, key: str, secret: str, clock: Callable[[], datetime] | None = None) -> None:
+        self._key, self._secret = key, secret
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._cache: dict[str, tuple[datetime, list[Headline]]] = {}
+        self._client = None
+
+    def _fetch(self, symbols: list[str]) -> list[Headline]:
+        from alpaca.data.historical.news import NewsClient
+        from alpaca.data.requests import NewsRequest
+
+        if self._client is None:
+            self._client = NewsClient(self._key, self._secret)
+        now = self._clock()
+        req = NewsRequest(symbols=",".join(symbols), start=now - MAX_AGE, limit=50, sort="desc",
+                          include_content=False)
+        news = self._client.get_news(req)
+        items = news.data.get("news", []) if hasattr(news, "data") else []
+        out = []
+        for n in items:
+            catalyst, lean = classify(n.headline)
+            out.append(Headline(str(n.id), [s for s in n.symbols if re.fullmatch(r"[A-Z.\-]{1,6}", s)],
+                                n.headline, n.source or "", n.url or "", n.created_at, catalyst, lean))
+        return out
+
+    async def get(self, symbols: list[str]) -> list[Headline]:
+        """Headlines mentioning any of `symbols`, newest first. [] when the source fails."""
+        if not self._key:
+            return []
+        now = self._clock()
+        key = ",".join(sorted(set(symbols)))
+        hit = self._cache.get(key)
+        if hit and now - hit[0] < CACHE_FOR:
+            return hit[1]
+        found: dict[str, Headline] = {}
+        wanted = sorted(set(symbols))
+        for i in range(0, len(wanted), 20):
+            try:
+                for h in await asyncio.to_thread(self._fetch, wanted[i: i + 20]):
+                    found[h.id] = h
+            except Exception as exc:  # a failed source leaves the page without news, not broken
+                log.warning("News unavailable: %s", type(exc).__name__)
+        rows = sorted(found.values(), key=lambda h: h.ts, reverse=True)
+        self._cache[key] = (now, rows)
+        return rows

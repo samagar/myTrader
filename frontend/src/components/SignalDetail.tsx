@@ -3,6 +3,9 @@ import { ApiError, sendJson } from "../api/client";
 import type { Signal } from "../api/types";
 import { formatMoney } from "../lib/format";
 import { PriceChart } from "./PriceChart";
+import { Technicals } from "./Technicals";
+import { useLoad } from "../api/client";
+import type { TechnicalsView } from "../api/types";
 import { setupName, sideWord, styleWord } from "./SignalList";
 
 const ENDED: Record<Exclude<Signal["state"], "open">, string> = {
@@ -29,6 +32,7 @@ export function SignalDetail({ signal }: { signal: Signal }) {
   const [error, setError] = useState<string | null>(null);
   const [asked, setAsked] = useState<{ verdict: Signal["opinion_verdict"]; reasoning: string } | "none" | null>(null);
   const [action, setAction] = useState(signal.action);
+  const [tech] = useLoad<TechnicalsView>(`/api/technicals/${signal.symbol}`);
   const open = signal.state === "open";
   const verdict = signal.opinion_verdict ?? (asked && asked !== "none" ? asked.verdict : null);
   const reasoning = signal.opinion_text ?? (asked && asked !== "none" ? asked.reasoning : null);
@@ -83,7 +87,10 @@ export function SignalDetail({ signal }: { signal: Signal }) {
         ))}
       </ul>
       {signal.warnings.map((w) => <p key={w} className="note warn">{w}</p>)}
-      <p className="note lbl">News check arrives in a later phase, so this signal doesn't consider news yet.</p>
+      {tech.state === "ready" && (
+        <div><h3 className="h">Technical analysis (daily chart)</h3><Technicals readings={tech.data.readings} /></div>
+      )}
+      <p className="note lbl">This live signal does not use news. Check the news drawer before acting.</p>
       {verdict && <div className="opinion"><b>{VERDICTS[verdict]}</b><p>{reasoning}</p></div>}
       {asked === "none" && !verdict && <p className="note lbl">No second opinion available. Check the Anthropic key and AI budget in Settings.</p>}
       {open ? (

@@ -47,6 +47,9 @@ from mytrader.engine.scanner import Scanner
 from mytrader.engine.demo_signals import DEMO_IN_PLAY, demo_bars, seed_demo_signals
 from mytrader.engine.signals import Signal, SignalStore
 from mytrader.engine.universe import Universe, refresh_universe
+from mytrader.engine.morning import MorningService
+from mytrader.engine.news import NewsFeed
+from mytrader.engine.watchlist import Watchlist
 from mytrader.providers.alpaca_assets import AlpacaAssets
 from mytrader.providers.yahoo_facts import YahooFacts
 from mytrader.providers.alpaca import AlpacaProvider
@@ -107,6 +110,7 @@ class Container:
         scanner: Callable[["Container"], Scanner] | None = None,
         signal_engine: Callable[["Container"], SignalEngine] | None = None,
         universe_job: Callable[["Container"], Callable[[], Awaitable[object]]] | None = None,
+        morning: Callable[["Container"], MorningService] | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
@@ -132,9 +136,11 @@ class Container:
         Base.metadata.create_all(engine, tables=[SetupStatsRow.__table__])
         client = AsyncAnthropic(api_key=settings.anthropic_api_key) if settings.anthropic_api_key else None
         self.opinion = SecondOpinion(client, self.ledger, self.signals, settings)
+        self.watchlist = Watchlist(engine)
         self._universe_job = universe_job(self) if universe_job else None
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None
+        self.morning = morning(self) if morning else None
         self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
         self._job_lock = asyncio.Lock()  # sync and close_day must never overlap
         self._runner: asyncio.Task | None = None
@@ -184,11 +190,17 @@ class Container:
 
         def make_scanner(c: "Container") -> Scanner:
             universe = Universe(c.engine)
-            return Scanner(universe.load, alpaca, c.held_symbols, alpaca.get_movers)
+            return Scanner(universe.load, alpaca, c.held_symbols, alpaca.get_movers, c.watchlist.symbols)
 
         def make_universe_job(c: "Container"):
             assets = AlpacaAssets(settings.alpaca_api_key, settings.alpaca_api_secret)
             return lambda: refresh_universe(Universe(c.engine), assets, daily_cache, c.settings, c.clock())
+
+        def make_morning(c: "Container") -> MorningService:
+            feed = NewsFeed(settings.alpaca_api_key, settings.alpaca_api_secret, c.clock)
+            return MorningService(
+                Universe(c.engine).load, daily_cache.get, feed, c.watchlist.symbols, c.held_symbols, c.clock
+            )
 
         def make_engine_(c: "Container") -> SignalEngine:
             return SignalEngine(
@@ -210,6 +222,7 @@ class Container:
             scanner=make_scanner,
             signal_engine=make_engine_,
             universe_job=make_universe_job,
+            morning=make_morning,
         )
 
     def _seed_demo_history(self) -> None:
@@ -226,6 +239,8 @@ class Container:
     # --- lifecycle ------------------------------------------------------------------------
 
     async def start(self) -> None:
+        if self.morning is not None:
+            self.morning.view()  # starts the first build, so the list is ready when the page opens
         self._runner = asyncio.create_task(self.scheduler.run())
         with suppress(TimeoutError):
             await asyncio.wait_for(self.scheduler.primed.wait(), STARTUP_WAIT)

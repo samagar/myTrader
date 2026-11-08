@@ -39,7 +39,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const getJson = <T>(path: string) => request<T>(path);
 
-export const sendJson = <T>(method: "PATCH" | "POST", path: string, body?: unknown) =>
+export const sendJson = <T>(method: "PATCH" | "POST" | "DELETE", path: string, body?: unknown) =>
   request<T>(path, {
     method,
     headers: { "content-type": "application/json" },
@@ -63,4 +63,20 @@ export function useLoad<T>(path: string): [Loaded<T>, (data: T) => void] {
     };
   }, [path]);
   return [result, (data) => setResult({ state: "ready", data })];
+}
+
+/** Fetch now and again every `ms`; keeps the last good answer when a refresh fails. */
+export function usePoll<T>(path: string, ms: number): T | null {
+  const [data, setData] = useState<T | null>(null);
+  useEffect(() => {
+    let current = true;
+    const load = () => getJson<T>(path).then((d) => current && setData(d), () => {});
+    load();
+    const timer = setInterval(load, ms);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [path, ms]);
+  return data;
 }

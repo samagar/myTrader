@@ -21,9 +21,11 @@ class Scanner:
         quotes,
         holdings: Callable[[], list[str]],
         get_movers: Callable[[], Awaitable[list[str]]],
+        watchlist: Callable[[], list[str]] = lambda: [],
     ) -> None:
         self._members, self._quotes, self._holdings = members, quotes, holdings
         self._get_movers = get_movers
+        self._watchlist = watchlist
         self._gappers: list[str] = []
         self._movers: list[str] = []
         self._watch: list[str] = []
@@ -74,7 +76,7 @@ class Scanner:
     def in_play(self) -> list[str]:
         """Holdings, then up to 100 names; the most liquid fill it to 50 on a quiet morning."""
         holdings = list(dict.fromkeys(self._holdings()))
-        names = list(dict.fromkeys([*self._gappers, *self._movers, *self._watch]))
+        names = list(dict.fromkeys([*self._watchlist(), *self._gappers, *self._movers, *self._watch]))
         names = [n for n in names if n not in holdings][:IN_PLAY_MAX]
         if len(names) < IN_PLAY_MIN:
             liquid = sorted(self._members(), key=lambda m: m.avg_dollar_volume, reverse=True)
