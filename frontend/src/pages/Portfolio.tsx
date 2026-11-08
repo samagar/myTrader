@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { usePoll } from "../api/client";
 import type { AccountsView, LiveState } from "../api/types";
+import { HarvestPanel } from "../components/HarvestPanel";
+import { SymbolPanel } from "../components/TickerSearch";
 import { GroupCard } from "../components/AccountTiles";
 import { DayCalendar } from "../components/DayCalendar";
 import { Goals } from "../components/Goals";
@@ -38,6 +40,8 @@ export function Portfolio({ live }: { live: LiveState }) {
   const [open, setOpen] = useState(true);
   const [pill, setPill] = useState<Pill>("all");
   const [filter, setFilter] = useState("");
+  const [harvest, setHarvest] = useState(false);
+  const [symbol, setSymbol] = useState<string | null>(null);
   const all = p?.positions ?? [];
   const kindOf = new Map((accounts?.accounts ?? []).map((a) => [a.id, a.kind]));
   const q = filter.trim().toLowerCase();
@@ -53,7 +57,10 @@ export function Portfolio({ live }: { live: LiveState }) {
   const day = dayWords(p?.trading_day);
   return (
     <main className="page" id="main">
-      <h1>Portfolio</h1>
+      <div className="row">
+        <h1>Portfolio</h1>
+        <button type="button" className="icon-btn" onClick={() => setHarvest(true)}>Tax-loss harvest</button>
+      </div>
       <div className="portfolio-layout">
         <div className="stack">
           <SyncNote status={status} syncedAt={p?.synced_at ?? null} />
@@ -163,6 +170,8 @@ export function Portfolio({ live }: { live: LiveState }) {
           )}
         </aside>
       </div>
+      {harvest && <HarvestPanel onClose={() => setHarvest(false)} onOpen={(s) => { setHarvest(false); setSymbol(s); }} />}
+      {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}
     </main>
   );
 }

@@ -346,3 +346,23 @@ export interface AccountsView {
   month_gain: Money | null;
   month_gain_pct: Percent | null;
 }
+
+export interface HarvestCandidate {
+  symbol: string;
+  account: string;
+  kind: "regular" | "day";
+  qty: string;
+  avg_cost: Money;
+  price: Money;
+  loss: Money;
+  loss_pct: Percent;
+  sector: string | null;
+  replacements: string[];
+  notes: string[];
+}
+export interface HarvestView {
+  candidates: HarvestCandidate[];
+  total_loss: Money;
+  skipped_shorts: number;
+  caveats: string[];
+}

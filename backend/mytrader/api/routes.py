@@ -13,6 +13,8 @@ from mytrader.db import session_scope
 from mytrader.engine.signals import Signal
 from mytrader.portfolio.calendar import NY
 from mytrader.portfolio.tables import DailyBaseline
+from mytrader.engine import harvest as harvest_mod
+from mytrader.portfolio.accounts import mask
 from mytrader.providers import yahoo_search
 
 router = APIRouter(prefix="/api")
@@ -324,3 +326,21 @@ async def account_kind(request: Request, body: KindBody) -> Any:
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from None
     return to_json(container.accounts.view())
+
+
+@router.get("/harvest")
+async def harvest(request: Request) -> Any:
+    """Tax-loss harvesting candidates across all accounts, worked out when asked."""
+    container = _container(request)
+    kinds = {mask(a): k for a, k in container.accounts.kinds().items()}
+    lots = [harvest_mod.Lot(mask(a), kinds.get(mask(a), "regular"), sym, qty, cost, price)
+            for a, sym, qty, cost, price in container.portfolio.lots()]
+    cache: dict[str, str | None] = {}
+
+    async def sector_of(symbol: str) -> str | None:
+        if symbol not in cache:
+            info = await yahoo_search.info(symbol)
+            cache[symbol] = info.get("sector") if info else None
+        return cache[symbol]
+
+    return to_json(await harvest_mod.find(lots, sector_of))

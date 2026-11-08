@@ -412,3 +412,4 @@ body { font-size: 14px; letter-spacing: -0.003em; }
 
 .news-search { display: flex; gap: 6px; margin: 8px 0; }
 .news-search input { flex: 1; min-width: 0; }
+.link { all: unset; cursor: pointer; color: var(--accent); }

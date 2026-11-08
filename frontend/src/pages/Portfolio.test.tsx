@@ -232,3 +232,19 @@ describe("Portfolio accounts", () => {
     expect(screen.queryByText("AAA")).toBeNull();
   });
 });
+
+describe("Tax-loss harvest", () => {
+  test("opens a panel with the candidates and the wash-sale caveat", async () => {
+    vi.stubGlobal("fetch", stubFetch({
+      "/api/accounts": ACCOUNTS,
+      "/api/harvest": {
+        candidates: [{ symbol: "AAA", account: "••••1111", kind: "regular", qty: "100", avg_cost: "50", price: "40", loss: "1000", loss_pct: "20", sector: "Technology", replacements: ["XLK"], notes: ["Do not rebuy."] }],
+        total_loss: "1000", skipped_shorts: 0, caveats: ["Purchase dates are not available."],
+      },
+    }).fn);
+    render(<Portfolio live={live()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Tax-loss harvest" }));
+    expect(await screen.findByText("XLK")).toBeInTheDocument();
+    expect(screen.getByText(/Purchase dates are not available/)).toBeInTheDocument();
+  });
+});

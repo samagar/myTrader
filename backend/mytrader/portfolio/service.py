@@ -535,6 +535,10 @@ class PortfolioService:
         self.last_accounts: list[AccountSnapshot] = []
         self.last_realized_by_account: dict[str, Decimal] | None = None
 
+    def lots(self) -> list[tuple[str, str, Decimal, Decimal, Decimal | None]]:
+        """Holdings per account: (account, symbol, qty, average cost, latest price)."""
+        return [(l.account_id, l.symbol, l.qty, l.avg_cost, l.close) for l in (self._state.lots if self._state else [])]
+
     def view(self) -> PortfolioView:
         """The last good numbers, with staleness worked out for the current time."""
         now = self._clock()
