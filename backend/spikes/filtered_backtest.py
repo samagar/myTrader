@@ -26,11 +26,11 @@ from mytrader.providers.alpaca import AlpacaProvider
 
 INTRADAY = [s for s in SETUPS if not s.startswith("base")]
 SWING = [s for s in SETUPS if s.startswith("base")]
-FIELDS = ["setup", "symbol", "entered_at", "r", "outcome", "score", "gap_pct"]
+FIELDS = ["setup", "symbol", "entered_at", "r", "outcome", "score", "gap_pct", "tilt", "ma50", "rsi"]
 
 
 def row(setup, symbol, r) -> list:
-    return [setup, symbol, r.entered_at.isoformat(), r.r_multiple, r.outcome, r.score, r.gap_pct]
+    return [setup, symbol, r.entered_at.isoformat(), r.r_multiple, r.outcome, r.score, r.gap_pct, r.tilt, r.ma50, r.rsi]
 
 
 async def main(kind: str, path: str) -> None:

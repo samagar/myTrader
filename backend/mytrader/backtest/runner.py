@@ -17,6 +17,7 @@ from mytrader.engine.indicators import NY
 from mytrader.engine.regime import Regime
 from mytrader.engine.risk import RiskPlan, plan_trade
 from mytrader.engine.score import score
+from mytrader.engine.technicals import analyze
 from mytrader.engine.signals import _r_multiple, step
 from mytrader.engine.setups import (
     RVOL_MAX_SESSIONS,
@@ -52,6 +53,9 @@ class TradeResult:
     outcome: Outcome
     score: int | None = None  # set when the replay is given a market
     gap_pct: Decimal | None = None  # size of the opening gap, either way
+    tilt: Decimal | None = None  # daily-chart tilt at entry, -1 (bearish) to +1 (bullish)
+    ma50: str | None = None  # stance of price against the 50-day average
+    rsi: str | None = None  # RSI(14) at entry
 
 
 @dataclass
@@ -167,7 +171,13 @@ def replay_intraday(
             continue
         result = _scored(simulate(trigger.side, plan, scan.bars_1m[index + 1:], now), trigger, plan, ctx, market)
         if result is not None:
-            results.append(replace(result, gap_pct=gap))
+            tech = analyze(symbol, past)
+            extra = {}
+            if tech is not None:
+                by = {r.name: r for r in tech.readings}
+                extra = {"tilt": tech.tilt, "ma50": by["50-day average"].stance if "50-day average" in by else None,
+                         "rsi": by["RSI (14)"].value if "RSI (14)" in by else None}
+            results.append(replace(result, gap_pct=gap, **extra))
     return results
 
 
