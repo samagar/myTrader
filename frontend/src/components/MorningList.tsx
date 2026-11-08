@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { ApiError, request, sendJson, usePoll } from "../api/client";
 import type { MorningEntry, MorningView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
 import { Technicals } from "./Technicals";
 
 const SIDE = { buy: "Buy", short: "Short", watch: "Watch" } as const;
+const sideText = (e: MorningEntry) => `${SIDE[e.side]}${e.side !== "watch" ? (e.style === "swing" ? " · Swing" : " · Day") : ""}`;
 
 function Row({ e, picked, onPick }: { e: MorningEntry; picked: boolean; onPick: () => void }) {
   return (
@@ -12,7 +12,7 @@ function Row({ e, picked, onPick }: { e: MorningEntry; picked: boolean; onPick: 
       <button type="button" className="pick" aria-pressed={picked} onClick={onPick}>
         <span className="row">
           <b className="signal-symbol">{e.symbol}</b>
-          <span className={`side ${e.side}`}>{SIDE[e.side]}{e.side !== "watch" && e.style === "swing" ? " · Swing" : ""}</span>
+          <span className={`side ${e.side}`}>{sideText(e)}</span>
         </span>
         <span className="row">
           <span className="lbl">${Number(e.close).toFixed(2)} <span className={isNegative(e.change_pct) ? "down" : "up"}>{formatPct(e.change_pct, { signed: true })}</span></span>
@@ -25,16 +25,16 @@ function Row({ e, picked, onPick }: { e: MorningEntry; picked: boolean; onPick: 
   );
 }
 
-function Detail({ e, onRemove }: { e: MorningEntry; onRemove?: () => void }) {
+function Detail({ e, onOpen }: { e: MorningEntry; onOpen: (s: string) => void }) {
   return (
-    <section className="card stack" aria-label={`${e.symbol} detail`}>
+    <section className="card stack detail" aria-label={`${e.symbol} detail`}>
       <div className="row top">
         <div>
           <h2 className="signal-title">{e.symbol}</h2>
-          <span className={`side ${e.side}`}>{SIDE[e.side]}{e.style === "swing" && e.side !== "watch" ? " · Swing" : e.side !== "watch" ? " · Day" : ""}</span>
+          <span className={`side ${e.side}`}>{sideText(e)}</span>
           <span className="lbl"> Conviction {e.conviction}/100 · as of {e.as_of}</span>
         </div>
-        {onRemove && <button type="button" className="icon-btn" onClick={onRemove}>Remove from watchlist</button>}
+        <button type="button" className="icon-btn" onClick={() => onOpen(e.symbol)}>Company info</button>
       </div>
       <div className="plan">
         <div className="tile"><span className="lbl">Last close</span><b>${Number(e.close).toFixed(2)}</b><span className={isNegative(e.change_pct) ? "down" : "up"}>{formatPct(e.change_pct, { signed: true })}</span></div>
@@ -42,12 +42,8 @@ function Detail({ e, onRemove }: { e: MorningEntry; onRemove?: () => void }) {
         <div className="tile"><span className="lbl">Resistance (20 days)</span><b>${Number(e.resistance).toFixed(2)}</b></div>
         <div className="tile"><span className="lbl">Typical move</span><b>{Number(e.atr_pct).toFixed(1)}% a day</b><span className="lbl">2%+ range on {Number(e.two_pct_days).toFixed(0)}% of days</span></div>
       </div>
-      {e.why.length > 0 && (
-        <div><h3 className="h">Why it's on the list</h3><ul>{e.why.map((w) => <li key={w}>{w}</li>)}</ul></div>
-      )}
-      {e.against.length > 0 && (
-        <div><h3 className="h warn">Against it</h3><ul>{e.against.map((w) => <li key={w}>{w}</li>)}</ul></div>
-      )}
+      {e.why.length > 0 && <div><h3 className="h">Why it's on the list</h3><ul>{e.why.map((w) => <li key={w}>{w}</li>)}</ul></div>}
+      {e.against.length > 0 && <div><h3 className="h warn">Against it</h3><ul>{e.against.map((w) => <li key={w}>{w}</li>)}</ul></div>}
       <div><h3 className="h">Technical analysis</h3><Technicals readings={e.readings} /></div>
       <div>
         <h3 className="h">News</h3>
@@ -59,72 +55,32 @@ function Detail({ e, onRemove }: { e: MorningEntry; onRemove?: () => void }) {
           </div>
         ))}
       </div>
-      <p className="lbl note">Conviction is a rating of how many indicators and headlines agree, not a probability. History through the last close; confirm the price before acting.</p>
+      <p className="lbl note">Conviction rates how many indicators and headlines agree. It is not a probability. Charts run through the last close, so confirm the live price before acting.</p>
     </section>
   );
 }
 
-export function MorningList() {
-  const polled = usePoll<MorningView>("/api/morning", 5_000);
+export function MorningList({ view, onOpen }: { view: MorningView | null; onOpen: (s: string) => void }) {
   const [picked, setPicked] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const view = polled;
-
-  const all = [...(view?.picks ?? []), ...(view?.watchlist ?? [])];
-  const selected = all.find((e) => e.symbol === picked) ?? all[0] ?? null;
-
-  const add = async (ev: React.FormEvent) => {
-    ev.preventDefault();
-    setError(null);
-    try {
-      await sendJson("POST", "/api/watchlist", { symbol: text });
-      setText("");
-      setPicked(text.trim().toUpperCase());
-    } catch (e) {
-      setError(e instanceof ApiError ? e.messages.join(" ") : "Couldn't add that.");
-    }
-  };
-  const remove = async (symbol: string) => {
-    await request("/api/watchlist/" + encodeURIComponent(symbol), { method: "DELETE" });
-    setPicked(null);
-  };
-
+  const selected = view?.picks.find((e) => e.symbol === picked) ?? view?.picks[0] ?? null;
   return (
-    <section className="stack" aria-labelledby="morning-h">
-      <div className="section-head">
-        <h2 id="morning-h">Morning list</h2>
-        <span className="lbl">
-          {view?.as_of ? `Charts through ${view.as_of} close, plus overnight news. ` : ""}
-          {view?.building ? "Updating…" : ""}
-        </span>
-      </div>
+    <div className="stack">
+      <p className="lbl sub">
+        {view?.as_of ? `Charts through the ${view.as_of} close, plus overnight news. ` : ""}
+        {view?.building ? "Updating…" : ""}
+      </p>
       {view === null && <p className="card lbl">Loading…</p>}
-      {view && view.picks.length === 0 && !view.building && (
-        <p className="card lbl">No picks yet. The list needs the daily price history and a stock universe; it builds once the app has data.</p>
+      {view && view.picks.length === 0 && (
+        <p className="card lbl">{view.building ? "Building today's list. The first time takes a minute or two." : "No picks yet. The list needs daily price history and a stock universe."}</p>
       )}
-      {view && view.picks.length === 0 && view.building && <p className="card lbl">Building today's list. The first time takes a minute or two.</p>}
-      <div className="morning-grid">
-        <div className="stack">
-          <ul className="signal-list plain" aria-label="Picks">
-            {view?.picks.map((e) => <Row key={e.symbol} e={e} picked={e.symbol === selected?.symbol} onPick={() => setPicked(e.symbol)} />)}
+      {view && view.picks.length > 0 && (
+        <div className="master-detail">
+          <ul className="plain stack tight" aria-label="Picks">
+            {view.picks.map((e) => <Row key={e.symbol} e={e} picked={e.symbol === selected?.symbol} onPick={() => setPicked(e.symbol)} />)}
           </ul>
-          <div className="card stack">
-            <div className="section-head"><h3 className="h">Your watchlist</h3></div>
-            <form className="add-watch" onSubmit={add}>
-              <input aria-label="Ticker to watch" placeholder="Add ticker" value={text} maxLength={7} onChange={(e) => setText(e.target.value)} />
-              <button type="submit" disabled={!text.trim()}>Add</button>
-            </form>
-            {error && <p className="down note" role="alert">{error}</p>}
-            {view && view.watchlist.length === 0 && <p className="lbl">Nothing yet. Add a ticker and it is always analysed here and scanned live.</p>}
-            <ul className="signal-list plain" aria-label="Watchlist">
-              {view?.watchlist.map((e) => <Row key={e.symbol} e={e} picked={e.symbol === selected?.symbol} onPick={() => setPicked(e.symbol)} />)}
-            </ul>
-            {view?.no_data && view.no_data.length > 0 && <p className="lbl note">No price history for {view.no_data.join(", ")}.</p>}
-          </div>
+          {selected && <Detail key={selected.symbol} e={selected} onOpen={onOpen} />}
         </div>
-        {selected ? <Detail key={selected.symbol} e={selected} onRemove={selected.source === "watchlist" ? () => remove(selected.symbol) : undefined} /> : <div />}
-      </div>
-    </section>
+      )}
+    </div>
   );
 }

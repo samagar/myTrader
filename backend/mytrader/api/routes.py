@@ -13,6 +13,7 @@ from mytrader.db import session_scope
 from mytrader.engine.signals import Signal
 from mytrader.portfolio.calendar import NY
 from mytrader.portfolio.tables import DailyBaseline
+from mytrader.providers import yahoo_search
 
 router = APIRouter(prefix="/api")
 
@@ -206,12 +207,44 @@ async def technicals(request: Request, symbol: str) -> Any:
     return to_json(result)
 
 
+def _headline_json(h) -> dict:
+    return {"id": h.id, "symbols": h.symbols, "title": h.title, "source": h.source, "url": h.url,
+            "ts": h.ts, "catalyst": h.catalyst, "lean": h.lean, "summary": h.summary}
+
+
 @router.get("/news")
-async def news(request: Request) -> Any:
+async def news(request: Request, scope: Literal["watch", "trending"] = Query("watch")) -> Any:
     service = _container(request).morning
-    rows = await service.headlines() if service else []
-    return to_json([
-        {"id": h.id, "symbols": h.symbols, "title": h.title, "source": h.source, "url": h.url,
-         "ts": h.ts, "catalyst": h.catalyst, "lean": h.lean}
-        for h in rows
-    ])
+    if service is None:
+        return []
+    rows = await (service.trending() if scope == "trending" else service.headlines())
+    return to_json([_headline_json(h) for h in rows[:40]])
+
+
+@router.get("/search")
+async def search_tickers(q: str = Query("", max_length=30)) -> Any:
+    return await yahoo_search.search(q)
+
+
+@router.get("/symbol/{symbol}")
+async def symbol_info(request: Request, symbol: str) -> Any:
+    """Basic facts for any ticker, and the full analysis when we have it."""
+    container = _container(request)
+    symbol = symbol.upper()
+    facts = await yahoo_search.info(symbol)
+    if facts is None:
+        raise HTTPException(404, detail="No such ticker.")
+    service = container.morning
+    tech = news_rows = None
+    analysed = None
+    if service is not None:
+        tech = await service.technicals(symbol)
+        news_rows = await service.symbol_headlines(symbol)
+        analysed = service.analysed(symbol)
+    return to_json({
+        "info": facts,
+        "technicals": tech,
+        "analysis": analysed,
+        "news": [_headline_json(h) for h in (news_rows or [])[:5]],
+        "watching": symbol in container.watchlist.symbols(),
+    })

@@ -236,6 +236,7 @@ export interface Reading { name: string; value: string; stance: "bull" | "bear" 
 
 export interface NewsItem {
   id?: string;
+  summary?: string;
   symbols?: string[];
   title: string;
   source: string;
@@ -283,3 +284,32 @@ export interface TechnicalsView {
   resistance: string;
   readings: Reading[];
 }
+
+export interface SymbolFacts {
+  symbol: string;
+  name: string;
+  price: string;
+  change_pct: string | null;
+  previous_close: string | null;
+  market_cap: number | null;
+  pe: string | null;
+  beta: string | null;
+  avg_volume: number | null;
+  high_52w: string | null;
+  low_52w: string | null;
+  dividend_yield: string | null;
+  sector: string | null;
+  industry: string | null;
+  type: string | null;
+  summary: string;
+}
+
+export interface SymbolView {
+  info: SymbolFacts;
+  technicals: TechnicalsView | null;
+  analysis: MorningEntry | null;
+  news: NewsItem[];
+  watching: boolean;
+}
+
+export interface SearchHit { symbol: string; name: string; type: string; exchange: string }

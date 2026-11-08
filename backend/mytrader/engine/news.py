@@ -43,6 +43,7 @@ class Headline:
     ts: datetime
     catalyst: str | None
     lean: str  # bullish | bearish | neutral
+    summary: str = ""
 
 
 def classify(title: str) -> tuple[str | None, str]:
@@ -67,6 +68,11 @@ def symbol_lean(headlines: list[Headline]) -> float:
     return max(-1.0, min(1.0, total / 2))
 
 
+def _short(text: str | None, limit: int = 220) -> str:
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text or "")).strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 class NewsFeed:
     """Alpaca's news for a set of symbols, cached for a few minutes."""
 
@@ -76,14 +82,15 @@ class NewsFeed:
         self._cache: dict[str, tuple[datetime, list[Headline]]] = {}
         self._client = None
 
-    def _fetch(self, symbols: list[str]) -> list[Headline]:
+    def _fetch(self, symbols: list[str] | None) -> list[Headline]:
         from alpaca.data.historical.news import NewsClient
         from alpaca.data.requests import NewsRequest
 
         if self._client is None:
             self._client = NewsClient(self._key, self._secret)
         now = self._clock()
-        req = NewsRequest(symbols=",".join(symbols), start=now - MAX_AGE, limit=50, sort="desc",
+        req = NewsRequest(symbols=",".join(symbols) if symbols else None,
+                          start=now - (MAX_AGE if symbols else timedelta(hours=18)), limit=50, sort="desc",
                           include_content=False)
         news = self._client.get_news(req)
         items = news.data.get("news", []) if hasattr(news, "data") else []
@@ -91,7 +98,8 @@ class NewsFeed:
         for n in items:
             catalyst, lean = classify(n.headline)
             out.append(Headline(str(n.id), [s for s in n.symbols if re.fullmatch(r"[A-Z.\-]{1,6}", s)],
-                                n.headline, n.source or "", n.url or "", n.created_at, catalyst, lean))
+                                n.headline, n.source or "", n.url or "", n.created_at, catalyst, lean,
+                                _short(n.summary)))
         return out
 
     async def get(self, symbols: list[str]) -> list[Headline]:
@@ -113,4 +121,20 @@ class NewsFeed:
                 log.warning("News unavailable: %s", type(exc).__name__)
         rows = sorted(found.values(), key=lambda h: h.ts, reverse=True)
         self._cache[key] = (now, rows)
+        return rows
+
+    async def trending(self) -> list[Headline]:
+        """The market's latest headlines, not tied to your stocks; ones with a catalyst first."""
+        now = self._clock()
+        hit = self._cache.get("*")
+        if hit and now - hit[0] < CACHE_FOR:
+            return hit[1]
+        try:
+            rows = await asyncio.to_thread(self._fetch, None)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Trending news unavailable: %s", type(exc).__name__)
+            return []
+        rows = [h for h in rows if h.symbols]
+        rows.sort(key=lambda h: (h.catalyst is None, -h.ts.timestamp()))
+        self._cache["*"] = (now, rows)
         return rows

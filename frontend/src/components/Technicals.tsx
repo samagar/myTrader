@@ -7,8 +7,7 @@ export function Technicals({ readings }: { readings: Reading[] }) {
       {readings.map((r) => (
         <div key={r.name} className="reading" data-stance={r.stance} role="row">
           <span className="dot" aria-hidden="true" />
-          <b>{r.name}</b>
-          <span className="num">{r.value}</span>
+          <span className="rname"><b>{r.name}</b><span className="num">{r.value}</span></span>
           <span className="lbl">{r.note} <span className="sr-only">({r.stance === "bull" ? "bullish" : r.stance === "bear" ? "bearish" : "neutral"})</span></span>
         </div>
       ))}

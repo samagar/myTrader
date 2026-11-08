@@ -49,8 +49,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const view = (signals: Signal[], g: Guard = guard()) =>
-  render(<Trade live={live({ signals, guard: g, in_play: [{ symbol: "SMCI", change_pct: "5.2", rvol: "4.2" }] })} />);
+const view = (signals: Signal[], g: Guard = guard()) => {
+  const out = render(<Trade live={live({ signals, guard: g, in_play: [{ symbol: "SMCI", change_pct: "5.2", rvol: "4.2" }] })} />);
+  fireEvent.click(screen.getByRole("tab", { name: /Trade now/ }));
+  return out;
+};
 
 describe("signals", () => {
   test("long and short are named in words", () => {

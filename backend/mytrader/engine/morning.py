@@ -168,6 +168,17 @@ class MorningService:
         bars = await self._daily([symbol], "1Day", now - timedelta(days=HISTORY_DAYS), now)
         return analyze(symbol, completed(bars.get(symbol, []), now))
 
+    async def trending(self) -> list[Headline]:
+        return await self._news.trending()
+
+    def analysed(self, symbol: str) -> dict | None:
+        """The morning-list entry for a stock, if it is on today's list or your watchlist."""
+        cache = self._cache or {}
+        return next((e for e in [*cache.get("picks", []), *cache.get("watchlist", [])] if e["symbol"] == symbol), None)
+
+    async def symbol_headlines(self, symbol: str) -> list[Headline]:
+        return await self._news.get([symbol])
+
     async def headlines(self, limit: int = 40) -> list[Headline]:
         """Recent news for the stocks being followed: watchlist, holdings, and today's picks."""
         names = list(dict.fromkeys([
