@@ -386,7 +386,8 @@ body { font-size: 14px; letter-spacing: -0.003em; }
 .portfolio-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 @media (max-width: 1000px) { .portfolio-layout { grid-template-columns: 1fr; } }
 .summary { position: sticky; top: 12px; }
-.summary .stats { grid-template-columns: 1fr 1fr; gap: 10px; }
+.summary .stats { grid-template-columns: 1fr; gap: 10px; }
+.summary .stat b { font-size: 20px; white-space: nowrap; }
 .group-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 700px) { .group-row { grid-template-columns: 1fr; } }
 .group-card { display: grid; gap: 4px; }
