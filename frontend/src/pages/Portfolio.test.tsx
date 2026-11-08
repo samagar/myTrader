@@ -164,8 +164,7 @@ describe("Portfolio connection", () => {
     expect(screen.getByText(/run this in your terminal, then press I've signed in/i)).toBeInTheDocument();
     expect(screen.getByText("python -m mytrader.robinhood_login")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "I've signed in" }));
-    await waitFor(() => expect(calls[0].url).toBe("/api/robinhood/reconnect"));
-    expect(calls[0].init?.method).toBe("POST");
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/robinhood/reconnect" && c.init?.method === "POST")).toBe(true));
   });
 
   test("a failed reconnect says so", async () => {
@@ -173,5 +172,63 @@ describe("Portfolio connection", () => {
     render(<Portfolio live={live({ status: status("reauth") })} />);
     fireEvent.click(screen.getByRole("button", { name: "I've signed in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't/i);
+  });
+});
+
+const ACCOUNTS = {
+  month: "2026-11-01",
+  accounts: [
+    { id: "••••1111", kind: "regular", equity: "30000", day_change: "300", day_pct: "1.00", realized: "100", unrealized: "200" },
+    { id: "••••2222", kind: "day", equity: "10000", day_change: "-50", day_pct: "-0.50", realized: "-80", unrealized: "30" },
+  ],
+  all: { count: 2, equity: "40000", day_change: "250", day_pct: "0.63", realized: "20", unrealized: "230" },
+  day: { count: 1, equity: "10000", day_change: "-50", day_pct: "-0.50", realized: "-80", unrealized: "30" },
+  regular: { count: 1, equity: "30000", day_change: "300", day_pct: "1.00", realized: "100", unrealized: "200" },
+  calendar: [{ day: "2026-11-04", pnl: "-80", pct: "-0.80" }],
+  month_gain: "-80",
+  month_gain_pct: "-0.80",
+};
+
+describe("Portfolio accounts", () => {
+  const setup = () => {
+    vi.stubGlobal("fetch", stubFetch({ "/api/accounts": ACCOUNTS }).fn);
+    render(
+      <Portfolio live={live({ portfolio: portfolio({ positions: [
+        position({ symbol: "AAA", accounts: ["••••1111"] }),
+        position({ symbol: "BBB", accounts: ["••••2222"] }),
+      ] }) })} />,
+    );
+  };
+
+  test("shows all-accounts and day-trading equity with today's change", async () => {
+    setup();
+    const all = await screen.findByTestId("grp-all");
+    await waitFor(() => expect(all).toHaveTextContent("$40,000"));
+    expect(all).toHaveTextContent("Realized");
+    expect(screen.getByTestId("grp-day")).toHaveTextContent("$10,000");
+  });
+
+  test("the calendar shows the month's realized gain", async () => {
+    setup();
+    await waitFor(() => expect(screen.getByTestId("month-gain")).toHaveTextContent("−$80.00"));
+  });
+
+  test("account pills filter holdings and the text box narrows by symbol", async () => {
+    setup();
+    await waitFor(() => expect(screen.getByTestId("grp-day")).toHaveTextContent("$10,000"));
+    expect(screen.getByText("AAA")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Day trading" }));
+    expect(screen.queryByText("AAA")).toBeNull();
+    expect(screen.getByText("BBB")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.change(screen.getByLabelText("Filter holdings"), { target: { value: "aa" } });
+    expect(screen.queryByText("BBB")).toBeNull();
+    expect(screen.getByText("AAA")).toBeInTheDocument();
+  });
+
+  test("the holdings section collapses", () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /all holdings now/i }));
+    expect(screen.queryByText("AAA")).toBeNull();
   });
 });

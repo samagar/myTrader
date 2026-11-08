@@ -34,11 +34,11 @@ beforeEach(() => {
 });
 
 describe("AppShell", () => {
-  test("nav has Trade, Home, Portfolio and Settings", () => {
+  test("nav has Trade, Portfolio and Settings", () => {
     render(<AppShell live={live()} />);
     const nav = screen.getByRole("navigation", { name: /main/i });
     const names = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
-    expect(names).toEqual(["Trade", "Home", "Portfolio", "Settings"]);
+    expect(names).toEqual(["Trade", "Portfolio", "Settings"]);
   });
 
   test("tabs switch the page and mark the current one", () => {

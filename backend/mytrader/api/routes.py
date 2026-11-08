@@ -297,3 +297,23 @@ async def chat(request: Request, body: ChatBody) -> Any:
     if answer is None:
         raise HTTPException(502, detail="Sonnet couldn't answer that. Try again.")
     return {"reply": answer}
+
+
+@router.get("/accounts")
+async def accounts(request: Request) -> Any:
+    return to_json(_container(request).accounts.view())
+
+
+class KindBody(BaseModel):
+    id: str
+    kind: Literal["regular", "day"]
+
+
+@router.post("/accounts/kind")
+async def account_kind(request: Request, body: KindBody) -> Any:
+    container = _container(request)
+    try:
+        container.accounts.set_kind(body.id, body.kind)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return to_json(container.accounts.view())

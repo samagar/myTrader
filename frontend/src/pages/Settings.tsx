@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, sendJson, useLoad } from "../api/client";
-import type { AiUsageView, LiveState, SettingsView } from "../api/types";
+import type { AccountsView, AiUsageView, LiveState, SettingsView } from "../api/types";
 import { AiUsage } from "../components/AiUsage";
 import { SourceStatus } from "../components/SourceStatus";
 
@@ -175,6 +175,40 @@ function Forms() {
   );
 }
 
+function AccountKinds() {
+  const [loaded, setLoaded] = useLoad<AccountsView>("/api/accounts");
+  const [error, setError] = useState<string | null>(null);
+  if (loaded.state !== "ready") return null;
+  const set = async (id: string, kind: "regular" | "day") => {
+    setError(null);
+    try {
+      setLoaded(await sendJson<AccountsView>("POST", "/api/accounts/kind", { id, kind }));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.messages.join(" ") : "Couldn't save that. Try again.");
+    }
+  };
+  const rows = loaded.data.accounts;
+  return (
+    <section className="card" aria-labelledby="acct-h">
+      <h2 className="h" id="acct-h">Accounts</h2>
+      <p className="lbl">Mark which accounts you day trade in. The Portfolio tab groups its totals and calendar by this.</p>
+      {rows.length === 0 && <p className="muted">Accounts appear after the first sync.</p>}
+      <ul className="plain acct-list">
+        {rows.map((a) => (
+          <li key={a.id} className="row">
+            <b>{a.id}</b>
+            <div className="pills" role="group" aria-label={`Type of account ${a.id}`}>
+              <button type="button" className="pill-btn" aria-pressed={a.kind === "regular"} onClick={() => set(a.id, "regular")}>Regular</button>
+              <button type="button" className="pill-btn" aria-pressed={a.kind === "day"} onClick={() => set(a.id, "day")}>Day trading</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="note down" role="alert">{error}</p>}
+    </section>
+  );
+}
+
 function PaperMode() {
   const [loaded, setLoaded] = useLoad<SettingsView>("/api/settings");
   if (loaded.state !== "ready") return null;
@@ -212,6 +246,7 @@ export function Settings({ live }: { live: LiveState }) {
             <AiUsage usage={usage} />
           </section>
         </div>
+        <AccountKinds />
         <PaperMode />
         <section className="card" aria-labelledby="safe-h">
           <h2 className="h" id="safe-h">Safeguards</h2>

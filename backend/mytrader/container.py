@@ -49,6 +49,7 @@ from mytrader.engine.demo_signals import DEMO_IN_PLAY, demo_bars, seed_demo_sign
 from mytrader.engine.signals import Signal, SignalStore
 from mytrader.engine.universe import Universe, refresh_universe
 from mytrader.engine.morning import MorningService
+from mytrader.portfolio.accounts import AccountBook
 from mytrader.engine.news import NewsFeed
 from mytrader.engine.watchlist import Watchlist
 from mytrader.providers.alpaca_assets import AlpacaAssets
@@ -139,6 +140,7 @@ class Container:
         self.opinion = SecondOpinion(client, self.ledger, self.signals, settings)
         self.chat = Chat(client, self.ledger)
         self.watchlist = Watchlist(engine)
+        self.accounts = AccountBook(engine, clock)
         self._universe_job = universe_job(self) if universe_job else None
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None
@@ -302,8 +304,19 @@ class Container:
         elif robinhood is not None and robinhood.state == "live":
             self.monitor.auth_ok()
         if ok:
+            self.accounts.record(self.portfolio.last_accounts, self.portfolio.last_realized_by_account)
+            self._start_backfill()
             await self.monitor.evaluate(self.goals_view(), self._today())
         await self.publish("portfolio", "goals", "status", "guard")
+
+    def _start_backfill(self) -> None:
+        fetch = getattr(self.portfolio._portfolio, "get_realized_by_account", None)
+        if fetch is None or self.accounts._backfilled or self.demo:
+            return
+        ids = [a.account_id for a in self.portfolio.last_accounts]
+        task = asyncio.create_task(self.accounts.backfill(ids, lambda d: fetch(d)))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     async def refresh_regime(self) -> None:
         await self.regime.refresh()

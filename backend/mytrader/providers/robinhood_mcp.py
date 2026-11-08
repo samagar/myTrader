@@ -242,8 +242,8 @@ class RobinhoodMcpProvider:
                 positions += await self._account_positions(account)
         return positions
 
-    async def get_realized_pnl(self, day: date) -> Decimal:
-        total = Decimal("0")
+    async def get_realized_by_account(self, day: date) -> dict[str, Decimal]:
+        out: dict[str, Decimal] = {}
         async with self._connected():
             for account in await self._account_numbers():
                 body = await self._call(
@@ -255,5 +255,10 @@ class RobinhoodMcpProvider:
                         "timezone": MARKET_TIMEZONE,
                     },
                 )
-                total += _realized_for_day(body["data"], day)
-        return total
+                out[account] = _realized_for_day(body["data"], day)
+        return out
+
+    async def get_realized_pnl(self, day: date) -> Decimal:
+        by_account = await self.get_realized_by_account(day)
+        self.last_realized_by_account = by_account  # read by the account book after a sync
+        return sum(by_account.values(), Decimal("0"))

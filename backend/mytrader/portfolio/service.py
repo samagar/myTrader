@@ -532,6 +532,8 @@ class PortfolioService:
         self._live: _Live | None = None
         self._ticks: dict[str, Quote] = {}  # the newest streamed quote per symbol
         self.last_sync_ok = False  # whether the last sync() read its sources
+        self.last_accounts: list[AccountSnapshot] = []
+        self.last_realized_by_account: dict[str, Decimal] | None = None
 
     def view(self) -> PortfolioView:
         """The last good numbers, with staleness worked out for the current time."""
@@ -800,6 +802,8 @@ class PortfolioService:
         except Exception as exc:  # noqa: BLE001
             self._status.failed(ALPACA, exc)
             return None
+        self.last_accounts = accounts
+        self.last_realized_by_account = getattr(self._portfolio, "last_realized_by_account", None) if realized is not None else None
         return _Fetched(accounts, positions, quotes, realized)
 
     def _prior_symbols(self, day: date) -> set[str]:

@@ -313,3 +313,36 @@ export interface SymbolView {
 }
 
 export interface SearchHit { symbol: string; name: string; type: string; exchange: string }
+
+export interface AccountRow {
+  id: string; // masked
+  kind: "regular" | "day";
+  equity: Money;
+  day_change: Money | null;
+  day_pct: Percent | null;
+  realized: Money | null;
+  unrealized: Money | null;
+}
+export interface AccountGroup {
+  count: number;
+  equity: Money | null;
+  day_change: Money | null;
+  day_pct: Percent | null;
+  realized: Money | null;
+  unrealized: Money | null;
+}
+export interface CalendarDay {
+  day: string;
+  pnl: Money | null;
+  pct: Percent | null;
+}
+export interface AccountsView {
+  month: string;
+  accounts: AccountRow[];
+  all: AccountGroup;
+  day: AccountGroup;
+  regular: AccountGroup;
+  calendar: CalendarDay[];
+  month_gain: Money | null;
+  month_gain_pct: Percent | null;
+}

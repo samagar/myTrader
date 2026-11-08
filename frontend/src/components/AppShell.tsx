@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { LiveState, StatusView } from "../api/types";
-import { Home } from "../pages/Home";
 import { Portfolio } from "../pages/Portfolio";
 import { Settings } from "../pages/Settings";
 import { Trade } from "../pages/Trade";
@@ -9,7 +8,6 @@ import { NewsDrawer } from "./NewsDrawer";
 
 const TABS = [
   { id: "trade", label: "Trade" },
-  { id: "home", label: "Home" },
   { id: "portfolio", label: "Portfolio" },
   { id: "settings", label: "Settings" },
 ] as const;
@@ -62,7 +60,7 @@ function Page({ tab, live }: { tab: TabId; live: LiveState }) {
   if (tab === "trade") return <Trade live={live} />;
   if (tab === "portfolio") return <Portfolio live={live} />;
   if (tab === "settings") return <Settings live={live} />;
-  return <Home live={live} />;
+  return <Trade live={live} />;
 }
 
 export function AppShell({ live }: { live: LiveState }) {
