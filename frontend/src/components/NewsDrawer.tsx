@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { usePoll } from "../api/client";
 import type { NewsItem } from "../api/types";
 
@@ -31,12 +31,29 @@ function Card({ n }: { n: NewsItem }) {
 
 export function NewsDrawer({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<"trending" | "watch">("trending");
-  const items = usePoll<NewsItem[]>(`/api/news?scope=${tab}`, 60_000);
+  const [text, setText] = useState("");
+  const [term, setTerm] = useState("");
+  const [days, setDays] = useState(30);
+  useEffect(() => {
+    const t = setTimeout(() => setTerm(text.trim()), 300);
+    return () => clearTimeout(t);
+  }, [text]);
+  const searching = term.length > 0;
+  const path = searching ? `/api/news/search?q=${encodeURIComponent(term)}&days=${days}` : `/api/news?scope=${tab}`;
+  const items = usePoll<NewsItem[]>(path, 60_000);
   return (
     <aside className="drawer" aria-label="News">
       <div className="drawer-head">
         <h2>News</h2>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close news">✕</button>
+      </div>
+      <div className="news-search">
+        <input type="search" aria-label="Search news" placeholder="Search saved news: ticker, word…" value={text} onChange={(e) => setText(e.target.value)} />
+        {searching && (
+          <select aria-label="How far back" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            <option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option>
+          </select>
+        )}
       </div>
       <div className="pills" role="tablist" aria-label="News feed">
         {(["trending", "watch"] as const).map((t) => (
@@ -45,10 +62,10 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
           </button>
         ))}
       </div>
-      <p className="lbl sub">{tab === "trending" ? "What the market is reading now." : "Your watchlist, holdings and today's picks."} Tags come from the wording, not AI.</p>
+      {searching ? <p className="lbl sub">Saved headlines, kept for 90 days.</p> : <p className="lbl sub">{tab === "trending" ? "What the market is reading now." : "Your watchlist, holdings and today's picks."} Tags come from the wording, not AI.</p>}
       <div className="ncards">
         {items === null && <p className="lbl">Loading…</p>}
-        {items?.length === 0 && <p className="lbl">No recent headlines.</p>}
+        {items?.length === 0 && <p className="lbl">{searching ? "Nothing saved matches." : "No recent headlines."}</p>}
         {items?.map((n) => <Card key={n.id ?? n.url} n={n} />)}
       </div>
     </aside>

@@ -221,6 +221,13 @@ async def news(request: Request, scope: Literal["watch", "trending"] = Query("wa
     return to_json([_headline_json(h) for h in rows[:40]])
 
 
+@router.get("/news/search")
+async def news_search(request: Request, q: str = Query("", max_length=60), symbol: str | None = Query(None, max_length=6),
+                      days: int = Query(90, ge=1, le=90)) -> Any:
+    """Search every headline kept (90 days)."""
+    return to_json(_container(request).news_store.search(q, symbol, days))
+
+
 @router.get("/search")
 async def search_tickers(q: str = Query("", max_length=30)) -> Any:
     return await yahoo_search.search(q)

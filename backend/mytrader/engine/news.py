@@ -76,8 +76,9 @@ def _short(text: str | None, limit: int = 220) -> str:
 class NewsFeed:
     """Alpaca's news for a set of symbols, cached for a few minutes."""
 
-    def __init__(self, key: str, secret: str, clock: Callable[[], datetime] | None = None) -> None:
-        self._key, self._secret = key, secret
+    def __init__(self, key: str, secret: str, clock: Callable[[], datetime] | None = None,
+                 on_fetch: Callable[[list[Headline]], None] | None = None) -> None:
+        self._key, self._secret, self._on_fetch = key, secret, on_fetch
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._cache: dict[str, tuple[datetime, list[Headline]]] = {}
         self._client = None
@@ -100,6 +101,11 @@ class NewsFeed:
             out.append(Headline(str(n.id), [s for s in n.symbols if re.fullmatch(r"[A-Z.\-]{1,6}", s)],
                                 n.headline, n.source or "", n.url or "", n.created_at, catalyst, lean,
                                 _short(n.summary)))
+        if self._on_fetch:
+            try:
+                self._on_fetch(out)
+            except Exception:  # noqa: BLE001 - keeping history must never break the live feed
+                log.exception("Could not save headlines")
         return out
 
     async def get(self, symbols: list[str]) -> list[Headline]:

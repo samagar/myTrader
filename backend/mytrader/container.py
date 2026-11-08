@@ -51,6 +51,7 @@ from mytrader.engine.universe import Universe, refresh_universe
 from mytrader.engine.morning import MorningService
 from mytrader.portfolio.accounts import AccountBook
 from mytrader.engine.news import NewsFeed
+from mytrader.engine.news_store import NewsStore
 from mytrader.engine.watchlist import Watchlist
 from mytrader.providers.alpaca_assets import AlpacaAssets
 from mytrader.providers.yahoo_facts import YahooFacts
@@ -141,6 +142,7 @@ class Container:
         self.chat = Chat(client, self.ledger)
         self.watchlist = Watchlist(engine)
         self.accounts = AccountBook(engine, clock)
+        self.news_store = NewsStore(engine)
         self._universe_job = universe_job(self) if universe_job else None
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None
@@ -201,7 +203,8 @@ class Container:
             return lambda: refresh_universe(Universe(c.engine), assets, daily_cache, c.settings, c.clock())
 
         def make_morning(c: "Container") -> MorningService:
-            feed = NewsFeed(settings.alpaca_api_key, settings.alpaca_api_secret, c.clock)
+            feed = NewsFeed(settings.alpaca_api_key, settings.alpaca_api_secret, c.clock,
+                            on_fetch=lambda rows: c.news_store.save(rows, c.clock()))
             return MorningService(
                 Universe(c.engine).load, daily_cache.get, feed, c.watchlist.symbols, c.held_symbols, c.clock
             )
