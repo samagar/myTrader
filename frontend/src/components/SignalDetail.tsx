@@ -3,6 +3,7 @@ import { ApiError, sendJson } from "../api/client";
 import type { Signal } from "../api/types";
 import { formatMoney } from "../lib/format";
 import { PriceChart } from "./PriceChart";
+import { AskSonnet } from "./AskSonnet";
 import { Technicals } from "./Technicals";
 import { useLoad } from "../api/client";
 import type { TechnicalsView } from "../api/types";
@@ -101,12 +102,13 @@ export function SignalDetail({ signal }: { signal: Signal }) {
               <button type="button" onClick={() => act("skipped")}>Skip</button>
             </>
           )}
-          {!verdict && <button type="button" onClick={ask}>Ask Sonnet</button>}
+          {!verdict && <button type="button" onClick={ask}>Quick verdict</button>}
         </div>
       ) : (
         <p className="note">{ENDED[signal.state as keyof typeof ENDED]}{signal.r_multiple !== null ? ` Result ${Number(signal.r_multiple) >= 0 ? "+" : "−"}${Math.abs(Number(signal.r_multiple)).toFixed(2)}R.` : ""}</p>
       )}
       {error && <p className="note down" role="alert">{error}</p>}
+      <AskSonnet symbol={signal.symbol} signalId={signal.id} />
     </section>
   );
 }

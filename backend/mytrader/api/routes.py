@@ -3,7 +3,7 @@ from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from mytrader.api.serialize import to_json
@@ -248,3 +248,52 @@ async def symbol_info(request: Request, symbol: str) -> Any:
         "news": [_headline_json(h) for h in (news_rows or [])[:5]],
         "watching": symbol in container.watchlist.symbols(),
     })
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=4000)
+
+
+class ChatBody(BaseModel):
+    symbol: str
+    signal_id: int | None = None
+    messages: list[ChatTurn] = Field(max_length=40)
+
+
+@router.post("/chat")
+async def chat(request: Request, body: ChatBody) -> Any:
+    """Follow-up questions to Sonnet about one stock, with the dashboard's facts as context."""
+    container = _container(request)
+    why = container.chat.available()
+    if why:
+        raise HTTPException(409, detail=why)
+    symbol = body.symbol.upper()
+    facts: dict[str, Any] = {"symbol": symbol, "today": container.clock().astimezone(NY).date().isoformat()}
+    info = await yahoo_search.info(symbol)
+    if info:
+        facts["company"] = {k: info.get(k) for k in ("name", "sector", "market_cap", "pe", "beta", "high_52w", "low_52w", "price")}
+    service = container.morning
+    if service is not None:
+        analysed = service.analysed(symbol)
+        tech = await service.technicals(symbol)
+        if analysed:
+            facts["morning_list"] = {k: analysed[k] for k in ("side", "style", "conviction", "why", "against", "news_lean")}
+        if tech:
+            facts["daily_chart"] = {
+                "as_of": tech.as_of, "close": tech.close, "support_20d": tech.support, "resistance_20d": tech.resistance,
+                "typical_move_pct": tech.atr_pct,
+                "readings": [f"{r.name}: {r.value} ({r.stance}) - {r.note}" for r in tech.readings],
+            }
+        facts["headlines"] = [f"{h.ts:%b %d} [{h.lean}] {h.title}" for h in (await service.symbol_headlines(symbol))[:6]]
+    if body.signal_id is not None:
+        s = _signal(container, body.signal_id)
+        facts["live_trade"] = {
+            "side": s.side, "setup": s.setup, "style": s.style, "entry_zone": [s.entry_low, s.entry_high],
+            "stop": s.stop, "target": s.target, "reward_to_risk": s.reward_risk, "score": s.score,
+            "state": s.state, "last_price": s.last_price, "checklist": [c["text"] for c in s.checklist],
+        }
+    answer = await container.chat.reply(to_json(facts), [t.model_dump() for t in body.messages])
+    if answer is None:
+        raise HTTPException(502, detail="Sonnet couldn't answer that. Try again.")
+    return {"reply": answer}

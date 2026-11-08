@@ -1,3 +1,4 @@
+import { AskSonnet } from "./AskSonnet";
 import { useEffect, useState } from "react";
 import { ApiError, getJson, request, sendJson } from "../api/client";
 import type { SearchHit, SymbolView } from "../api/types";
@@ -91,6 +92,7 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
             ) : (
               <p className="lbl">Not enough price history here for a technical read.</p>
             )}
+            <AskSonnet symbol={symbol} />
             {v.news.length > 0 && (
               <div>
                 <h3 className="h">News</h3>

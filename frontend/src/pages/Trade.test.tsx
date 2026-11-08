@@ -108,9 +108,9 @@ describe("signals", () => {
     expect(screen.getByText("Clean break.")).toBeInTheDocument();
   });
 
-  test("Ask Sonnet appears when there is no opinion", () => {
+  test("Quick verdict appears when there is no opinion", () => {
     view([short()]);
-    expect(screen.getByRole("button", { name: "Ask Sonnet" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Quick verdict" })).toBeInTheDocument();
   });
 
   test("says the live signal does not use news", () => {

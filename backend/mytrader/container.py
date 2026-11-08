@@ -37,6 +37,7 @@ from mytrader.portfolio.stream import QuoteStream, Throttle
 from mytrader.portfolio.tables import DailyPnl
 from anthropic import AsyncAnthropic
 
+from mytrader.ai.chat import Chat
 from mytrader.ai.opinion import SecondOpinion
 from mytrader.engine.bar_cache import BarCache
 from mytrader.engine.guardrails import Guard, evaluate
@@ -136,6 +137,7 @@ class Container:
         Base.metadata.create_all(engine, tables=[SetupStatsRow.__table__])
         client = AsyncAnthropic(api_key=settings.anthropic_api_key) if settings.anthropic_api_key else None
         self.opinion = SecondOpinion(client, self.ledger, self.signals, settings)
+        self.chat = Chat(client, self.ledger)
         self.watchlist = Watchlist(engine)
         self._universe_job = universe_job(self) if universe_job else None
         self.scanner = scanner(self) if scanner else None

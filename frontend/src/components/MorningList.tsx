@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MorningEntry, MorningView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
+import { AskSonnet } from "./AskSonnet";
 import { Technicals } from "./Technicals";
 
 const SIDE = { buy: "Buy", short: "Short", watch: "Watch" } as const;
@@ -55,6 +56,7 @@ function Detail({ e, onOpen }: { e: MorningEntry; onOpen: (s: string) => void })
           </div>
         ))}
       </div>
+      <AskSonnet symbol={e.symbol} />
       <p className="lbl note">Conviction rates how many indicators and headlines agree. It is not a probability. Charts run through the last close, so confirm the live price before acting.</p>
     </section>
   );
