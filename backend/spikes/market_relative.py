@@ -7,6 +7,7 @@ Earlier period is before 2024, held back is 2024 on. Today's survivors only, so 
 little optimistic. Saves nothing to the app."""
 import asyncio
 import math
+import sys
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -54,6 +55,10 @@ async def main() -> None:
     cache = BarCache(REPO_ROOT / "data" / "bars", provider)
     now = datetime.now(timezone.utc)
     symbols = pick_symbols(members, "base_breakout_long")
+    if "--delisted" in sys.argv:  # add the stocks that vanished, to remove survivorship bias
+        extra = (REPO_ROOT / "data" / "inactive_symbols.txt").read_text().split()
+        symbols = symbols + [x for x in extra if x not in set(symbols)]
+        print(f"{len(extra)} delisted tickers added", flush=True)
     ew_sum: dict = defaultdict(float)
     ew_n: dict = defaultdict(int)
     trades: dict[str, list] = defaultdict(list)  # name -> (entry_ts, exit_ts, ret)

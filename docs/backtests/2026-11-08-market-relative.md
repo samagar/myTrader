@@ -35,3 +35,19 @@ The raw gains were market drift. Against the market both lose, in both periods.
 | held back | +3.5%/yr | +2.5%/yr | +16.1%/yr | +13.1%/yr |
 
 Rotation lowered the drawdown a little and lost to simply holding SPY in both periods.
+
+## Rerun with delisted stocks included
+
+Alpaca keeps price history for stocks that were delisted (checked on SIVB, FRC, TWTR, ATVI). `spikes/delisted_fetch.py`
+downloaded 1,884 delisted tickers with 300+ days of bars from 2016, and `market_relative.py --delisted` adds them.
+
+| Result | Survivors only | With delisted |
+|---|---:|---:|
+| Momentum vs all stocks, earlier | +0.54% a month | +0.50% |
+| Momentum vs all stocks, held back | +0.93% | +0.91% |
+| RSI(2) vs market, held back | -0.26% | -0.27% |
+| 52-week high vs market, held back | -1.28% | -1.30% |
+
+Survivorship bias was small here. Nothing changed the conclusions. Limits: a bankrupt stock's last bars may
+stop before its final collapse, and reused tickers can join two different companies. Those would push results
+slightly optimistic.
