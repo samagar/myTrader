@@ -187,16 +187,33 @@ function AccountKinds() {
       setError(e instanceof ApiError ? e.messages.join(" ") : "Couldn't save that. Try again.");
     }
   };
+  const rename = async (id: string, name: string, before: string) => {
+    if (name.trim() === before) return;
+    setError(null);
+    try {
+      setLoaded(await sendJson<AccountsView>("POST", "/api/accounts/name", { id, name }));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.messages.join(" ") : "Couldn't save that name. Try again.");
+    }
+  };
   const rows = loaded.data.accounts;
   return (
     <section className="card" aria-labelledby="acct-h">
       <h2 className="h" id="acct-h">Accounts</h2>
-      <p className="lbl">Mark which accounts you day trade in. The Portfolio tab groups its totals and calendar by this.</p>
+      <p className="lbl">Name your accounts (Robinhood only sends the number) and mark which ones you day trade in. The Portfolio tab groups its totals and calendar by this.</p>
       {rows.length === 0 && <p className="muted">Accounts appear after the first sync. A new Robinhood account shows up here on the next sync, marked New until you pick its type.</p>}
       <ul className="plain acct-list">
         {rows.map((a) => (
           <li key={a.id} className="row">
-            <b>{a.id}</b>
+            <span className="acct-id">
+              <input
+                className="acct-name" aria-label={`Name for account ${a.id}`} placeholder="Give it a name"
+                defaultValue={a.name ?? ""} maxLength={30}
+                onBlur={(e) => rename(a.id, e.target.value, a.name ?? "")}
+                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              />
+              <span className="lbl">{a.id}</span>
+            </span>
             {a.is_new && <span className="chip firing" title={`First seen ${a.first_seen ?? "recently"}`}>New · choose a type</span>}
             <div className="pills" role="group" aria-label={`Type of account ${a.id}`}>
               <button type="button" className="pill-btn" aria-pressed={a.kind === "regular"} onClick={() => set(a.id, "regular")}>Regular</button>

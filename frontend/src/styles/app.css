@@ -426,3 +426,9 @@ body { font-size: 14px; letter-spacing: -0.003em; }
 .hero { background: linear-gradient(135deg, var(--card), var(--raised)); border: 1px solid var(--border); }
 .hero-title { font-size: clamp(22px, 3vw, 30px); letter-spacing: -0.01em; margin: 8px 0 12px; }
 .log-row { padding: 8px 12px; background: var(--raised); border-radius: 10px; font-size: 13.5px; }
+.learn-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.learn-log { position: sticky; top: 12px; max-height: calc(100vh - 40px); overflow: auto; }
+@media (max-width: 900px) { .learn-grid { grid-template-columns: minmax(0, 1fr); } .learn-log { position: static; max-height: none; } }
+input.wide { width: 100%; }
+.acct-id { display: inline-flex; flex-direction: column; gap: 2px; }
+.acct-name { font: inherit; font-weight: 600; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--raised); color: var(--text); min-width: 0; }

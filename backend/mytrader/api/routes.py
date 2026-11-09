@@ -359,6 +359,21 @@ async def learn_today(request: Request, body: LearnBody) -> Any:
     return to_json(_container(request).learning.save_today(body.lesson_id, body.symbol, body.example))
 
 
+class NameBody(BaseModel):
+    id: str
+    name: str = Field("", max_length=30)
+
+
+@router.post("/accounts/name")
+async def account_name(request: Request, body: NameBody) -> Any:
+    container = _container(request)
+    try:
+        container.accounts.set_name(body.id, body.name)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return to_json(container.accounts.view())
+
+
 @router.get("/harvest")
 async def harvest(request: Request) -> Any:
     """Tax-loss harvesting candidates across all accounts, worked out when asked."""

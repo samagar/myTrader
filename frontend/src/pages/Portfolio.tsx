@@ -161,7 +161,7 @@ export function Portfolio({ live }: { live: LiveState }) {
               <ul className="plain acct-list">
                 {accounts.accounts.map((a) => (
                   <li key={a.id} className="row">
-                    <span><b>{a.id}</b> <span className="tag">{a.kind === "day" ? "Day" : "Regular"}</span></span>
+                    <span><b>{a.name ?? a.id}</b>{a.name && <span className="lbl"> {a.id}</span>} <span className="tag">{a.kind === "day" ? "Day" : "Regular"}</span></span>
                     <span className="num">{formatMoney(a.equity)}</span>
                   </li>
                 ))}

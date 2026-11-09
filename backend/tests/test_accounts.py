@@ -71,3 +71,13 @@ def test_a_new_account_is_flagged_until_you_classify_it(book):
     assert book.view()["accounts"][0]["is_new"] is True
     book.set_kind(mask("111111"), "regular")
     assert book.view()["accounts"][0]["is_new"] is False
+
+
+def test_an_account_can_be_named_and_the_name_cleared(book):
+    book.record([snap("111111", "30000")], {"111111": D(0)})
+    book.set_name(mask("111111"), "  Roth day account ")
+    assert book.view()["accounts"][0]["name"] == "Roth day account"
+    book.set_name(mask("111111"), "")
+    assert book.view()["accounts"][0]["name"] is None
+    with pytest.raises(ValueError):
+        book.set_name("••••0000", "x")

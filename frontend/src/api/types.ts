@@ -357,6 +357,7 @@ export interface SearchHit { symbol: string; name: string; type: string; exchang
 export interface AccountRow {
   id: string; // masked
   kind: "regular" | "day";
+  name?: string | null;
   is_new?: boolean;
   first_seen?: string | null;
   equity: Money;

@@ -57,49 +57,52 @@ export function Learn() {
   return (
     <main className="page" id="main">
       <h1>Learn</h1>
-      <div className="stack">
-        <section className="card hero" aria-label="Today's lesson">
-          <div className="row">
-            <span className="chip">{today.topic}</span>
-            <span className="lbl">{history.length} {history.length === 1 ? "day" : "days"} saved</span>
-          </div>
-          <h2 className="hero-title">{today.title}</h2>
-          <Body lesson={today} example={example} />
-        </section>
+      <div className="learn-grid">
+        <div className="stack learn-main">
+          <section className="card hero" aria-label="Today's lesson">
+            <div className="row">
+              <span className="chip">Today · {today.topic}</span>
+            </div>
+            <h2 className="hero-title">{today.title}</h2>
+            <Body lesson={today} example={example} />
+          </section>
 
-        <section className="card stack tight" aria-label="Learning log">
-          <h2 className="h">Your learning log</h2>
-          <p className="lbl">Each day's lesson is saved with a real example from that day's market.</p>
+          <section className="stack tight" aria-label="Lesson library">
+            <h2 className="h">All lessons</h2>
+            <input className="wide" type="search" aria-label="Search lessons" placeholder="Search lessons, e.g. RSI, stop, wash sale" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <div className="pills" role="group" aria-label="Topic">
+              {TOPICS.map((t) => <button key={t} type="button" className="pill-btn" aria-pressed={topic === t} onClick={() => setTopic(t)}>{t}</button>)}
+            </div>
+            <ul className="plain stack tight" aria-label="All lessons">
+              {shown.map((l) => (
+                <li key={l.id} className="card lesson">
+                  <button type="button" className="fold" aria-expanded={open === l.id} onClick={() => setOpen(open === l.id ? null : l.id)}>
+                    <span aria-hidden="true">{open === l.id ? "▾" : "▸"}</span>
+                    <b>{l.title}</b> <span className="lbl">{l.topic}</span>
+                  </button>
+                  {open === l.id && <Body lesson={l} example={liveExample(l, view)} />}
+                </li>
+              ))}
+              {shown.length === 0 && <li className="lbl">No lessons match.</li>}
+            </ul>
+          </section>
+          <p className="lbl note">General education, not advice. Examples use your Morning list's latest readings.</p>
+        </div>
+
+        <aside className="card stack tight learn-log" aria-label="Learning log">
+          <h2 className="h">Daily log</h2>
+          <p className="lbl">{history.length} {history.length === 1 ? "day" : "days"} saved, each with a real example.</p>
           {history.length === 0 && <p className="lbl">Nothing saved yet. Today's lesson saves when the Morning list loads.</p>}
           <ul className="plain stack tight">
             {history.slice(0, 30).map((d) => (
               <li key={d.day} className="log-row">
-                <b>{d.day}</b> <span>{titleOf(d.lesson_id)}</span>
-                {d.example && <span className="lbl"> · {d.symbol ? `${d.symbol}: ` : ""}{d.example}</span>}
+                <b>{d.day}</b><br />
+                <span>{titleOf(d.lesson_id)}</span>
+                {d.example && <span className="lbl"><br />{d.symbol ? `${d.symbol}: ` : ""}{d.example}</span>}
               </li>
             ))}
           </ul>
-        </section>
-
-        <div className="row">
-          <div className="pills" role="group" aria-label="Topic">
-            {TOPICS.map((t) => <button key={t} type="button" className="pill-btn" aria-pressed={topic === t} onClick={() => setTopic(t)}>{t}</button>)}
-          </div>
-          <input aria-label="Search lessons" placeholder="Search lessons" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-        <ul className="plain stack tight" aria-label="All lessons">
-          {shown.map((l) => (
-            <li key={l.id} className="card lesson">
-              <button type="button" className="fold" aria-expanded={open === l.id} onClick={() => setOpen(open === l.id ? null : l.id)}>
-                <span aria-hidden="true">{open === l.id ? "▾" : "▸"}</span>
-                <b>{l.title}</b> <span className="lbl">{l.topic}</span>
-              </button>
-              {open === l.id && <Body lesson={l} example={liveExample(l, view)} />}
-            </li>
-          ))}
-          {shown.length === 0 && <li className="lbl">No lessons match.</li>}
-        </ul>
-        <p className="lbl note">General education, not advice. Examples use your Morning list's latest readings.</p>
+        </aside>
       </div>
     </main>
   );

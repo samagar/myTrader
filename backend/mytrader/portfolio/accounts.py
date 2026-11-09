@@ -38,6 +38,15 @@ class AccountSeen(Base):
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class AccountName(Base):
+    """A name you give an account. Robinhood sends only the number."""
+
+    __tablename__ = "account_name"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+
+
 class AccountDay(Base):
     """One account on one day: equity at the last sync, and realized P&L when it was read."""
 
@@ -69,7 +78,7 @@ def _pct(amount: Decimal | None, base: Decimal | None) -> Decimal | None:
 class AccountBook:
     def __init__(self, engine: Engine, clock: Callable[[], datetime]) -> None:
         self._engine, self._clock = engine, clock
-        Base.metadata.create_all(engine, tables=[AccountKind.__table__, AccountDay.__table__, AccountSeen.__table__])
+        Base.metadata.create_all(engine, tables=[AccountKind.__table__, AccountDay.__table__, AccountSeen.__table__, AccountName.__table__])
         self._backfilled = False
 
     # --- classification -----------------------------------------------------------------
@@ -96,6 +105,24 @@ class AccountBook:
                 seen = s.get(AccountSeen, a)
                 if seen is not None:
                     seen.confirmed = True
+
+    def set_name(self, masked: str, name: str) -> None:
+        """Name an account by the masked id the UI shows; an empty name clears it."""
+        name = name.strip()[:30]
+        with session_scope(self._engine) as s:
+            known = set(s.scalars(select(AccountDay.account_id).distinct())) | set(s.scalars(select(AccountKind.account_id)))
+            matches = [a for a in known if mask(a) == masked]
+            if not matches:
+                raise ValueError("No such account.")
+            for a in matches:
+                row = s.get(AccountName, a)
+                if not name:
+                    if row is not None:
+                        s.delete(row)
+                elif row is None:
+                    s.add(AccountName(account_id=a, name=name))
+                else:
+                    row.name = name
 
     # --- recording ----------------------------------------------------------------------
 
@@ -152,6 +179,7 @@ class AccountBook:
         first = (month or today).replace(day=1)
         kinds = self.kinds()
         with session_scope(self._engine) as s:
+            names = {r.account_id: r.name for r in s.scalars(select(AccountName))}
             fresh = {r.account_id: r.first_seen for r in s.scalars(select(AccountSeen)) if not r.confirmed}
             rows = [_Row(r.day, r.account_id, r.equity, r.realized)
                     for r in s.scalars(select(AccountDay).order_by(AccountDay.day))]
@@ -168,7 +196,7 @@ class AccountBook:
             realized = latest.realized if latest.day == today else None
             accounts.append({
                 "id": mask(acct), "kind": kinds.get(acct, "regular"), "equity": latest.equity,
-                "is_new": acct in fresh, "first_seen": fresh.get(acct),
+                "name": names.get(acct), "is_new": acct in fresh, "first_seen": fresh.get(acct),
                 "day_change": change, "day_pct": _pct(change, prior.equity if prior else None),
                 "realized": realized,
                 "unrealized": (change - realized) if change is not None and realized is not None else None,
