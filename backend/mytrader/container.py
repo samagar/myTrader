@@ -52,6 +52,7 @@ from mytrader.engine.morning import MorningService
 from mytrader.portfolio.accounts import AccountBook
 from mytrader.engine.news import NewsFeed
 from mytrader.engine.learning import LearningLog
+from mytrader.portfolio.paper import PaperBook
 from mytrader.engine.news_store import NewsStore
 from mytrader.engine.watchlist import Watchlist
 from mytrader.providers.alpaca_assets import AlpacaAssets
@@ -145,6 +146,7 @@ class Container:
         self.accounts = AccountBook(engine, clock)
         self.news_store = NewsStore(engine)
         self.learning = LearningLog(engine, clock)
+        self.paper = PaperBook(engine, clock, lambda: self.settings.signals.risk_per_trade_pct)
         self._universe_job = universe_job(self) if universe_job else None
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None

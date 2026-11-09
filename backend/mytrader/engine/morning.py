@@ -16,7 +16,7 @@ from mytrader.portfolio.calendar import NY
 
 log = logging.getLogger(__name__)
 
-PICKS = 8
+PICKS = 32  # the screen shows 8 and loads more on request
 NEWS_CANDIDATES = 40
 HISTORY_DAYS = 420  # enough completed sessions for a 200-day average
 CACHE_FOR = timedelta(minutes=30)

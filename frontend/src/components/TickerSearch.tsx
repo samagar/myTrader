@@ -5,6 +5,7 @@ import { ApiError, getJson, request, sendJson } from "../api/client";
 import type { SearchHit, SymbolView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
 import { LiveCheck, PlanTiles } from "./LiveCheck";
+import { PracticeButton } from "./PracticeButton";
 import { Technicals } from "./Technicals";
 
 function compact(n: number | null): string {
@@ -95,6 +96,9 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
               <p className="lbl">Not enough price history here for a technical read.</p>
             )}
             {a?.plan && a.side !== "watch" && <PlanTiles plan={a.plan} side={a.side} />}
+            {a?.plan && a.side !== "watch" && (
+              <PracticeButton symbol={symbol} side={a.side === "buy" ? "long" : "short"} style={a.style} stop={a.plan.stop} target={a.plan.target} source="search" />
+            )}
             <LiveCheck symbol={symbol} />
             <AskSonnet symbol={symbol} />
             {v.news.length > 0 && (

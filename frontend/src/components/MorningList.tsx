@@ -3,6 +3,7 @@ import type { MorningEntry, MorningView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
 import { AskSonnet } from "./AskSonnet";
 import { LiveCheck, PlanTiles } from "./LiveCheck";
+import { PracticeButton } from "./PracticeButton";
 import { Technicals } from "./Technicals";
 
 const SIDE = { buy: "Buy", short: "Short", watch: "Watch" } as const;
@@ -45,6 +46,9 @@ function Detail({ e, onOpen }: { e: MorningEntry; onOpen: (s: string) => void })
         <div className="tile"><span className="lbl">Typical move</span><b>{Number(e.atr_pct).toFixed(1)}% a day</b><span className="lbl">2%+ range on {Number(e.two_pct_days).toFixed(0)}% of days</span></div>
       </div>
       {e.plan && e.side !== "watch" && <PlanTiles plan={e.plan} side={e.side} />}
+      {e.plan && e.side !== "watch" && (
+        <PracticeButton symbol={e.symbol} side={e.side === "buy" ? "long" : "short"} style={e.style} stop={e.plan.stop} target={e.plan.target} source="morning" />
+      )}
       <LiveCheck symbol={e.symbol} />
       {e.why.length > 0 && <div><h3 className="h">Why it's on the list</h3><ul>{e.why.map((w) => <li key={w}>{w}</li>)}</ul></div>}
       {e.against.length > 0 && <div><h3 className="h warn">Against it</h3><ul>{e.against.map((w) => <li key={w}>{w}</li>)}</ul></div>}
@@ -67,6 +71,7 @@ function Detail({ e, onOpen }: { e: MorningEntry; onOpen: (s: string) => void })
 
 export function MorningList({ view, onOpen }: { view: MorningView | null; onOpen: (s: string) => void }) {
   const [picked, setPicked] = useState<string | null>(null);
+  const [shown, setShown] = useState(8);
   const selected = view?.picks.find((e) => e.symbol === picked) ?? view?.picks[0] ?? null;
   return (
     <div className="stack">
@@ -81,7 +86,10 @@ export function MorningList({ view, onOpen }: { view: MorningView | null; onOpen
       {view && view.picks.length > 0 && (
         <div className="master-detail">
           <ul className="plain stack tight" aria-label="Picks">
-            {view.picks.map((e) => <Row key={e.symbol} e={e} picked={e.symbol === selected?.symbol} onPick={() => setPicked(e.symbol)} />)}
+            {view.picks.slice(0, shown).map((e) => <Row key={e.symbol} e={e} picked={e.symbol === selected?.symbol} onPick={() => setPicked(e.symbol)} />)}
+            {shown < view.picks.length && (
+              <li><button type="button" className="icon-btn more-ideas" onClick={() => setShown((n) => n + 8)}>More ideas ({view.picks.length - shown} left)</button></li>
+            )}
           </ul>
           {selected && <Detail key={selected.symbol} e={selected} onOpen={onOpen} />}
         </div>

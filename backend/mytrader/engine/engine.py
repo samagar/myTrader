@@ -264,6 +264,10 @@ class SignalEngine:
         await self._alert(made, guard)
         return made
 
+    async def bars_since(self, symbols: list[str], start: datetime, now: datetime) -> dict[str, list[Bar]]:
+        """Real minute bars for following practice trades."""
+        return await self._fetch(self._intraday, symbols, "1Min", start, now)
+
     async def live_check(self, symbol: str, now: datetime) -> dict:
         """Where one stock stands against each day-trade rule right now, from live bars. Works for
         any ticker; it records nothing and raises no alert."""

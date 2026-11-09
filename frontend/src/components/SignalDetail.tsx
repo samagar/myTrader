@@ -4,6 +4,7 @@ import type { Signal } from "../api/types";
 import { formatMoney } from "../lib/format";
 import { PriceChart } from "./PriceChart";
 import { AskSonnet } from "./AskSonnet";
+import { PracticeButton } from "./PracticeButton";
 import { Technicals } from "./Technicals";
 import { useLoad } from "../api/client";
 import type { TechnicalsView } from "../api/types";
@@ -108,6 +109,9 @@ export function SignalDetail({ signal }: { signal: Signal }) {
         <p className="note">{ENDED[signal.state as keyof typeof ENDED]}{signal.r_multiple !== null ? ` Result ${Number(signal.r_multiple) >= 0 ? "+" : "−"}${Math.abs(Number(signal.r_multiple)).toFixed(2)}R.` : ""}</p>
       )}
       {error && <p className="note down" role="alert">{error}</p>}
+      {open && (
+        <PracticeButton symbol={signal.symbol} side={signal.side} style={signal.style === "swing" ? "swing" : "day"} stop={signal.stop} target={signal.target} source="trade_now" setup={signal.setup} />
+      )}
       <AskSonnet symbol={signal.symbol} signalId={signal.id} />
     </section>
   );

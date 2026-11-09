@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { LiveState, StatusView } from "../api/types";
 import { Learn } from "../pages/Learn";
 import { Portfolio } from "../pages/Portfolio";
+import { Practice } from "../pages/Practice";
 import { Settings } from "../pages/Settings";
 import { Trade } from "../pages/Trade";
 import { useTheme } from "../lib/theme";
@@ -9,6 +10,7 @@ import { NewsDrawer } from "./NewsDrawer";
 
 const TABS = [
   { id: "trade", label: "Trade" },
+  { id: "practice", label: "Practice" },
   { id: "portfolio", label: "Portfolio" },
   { id: "learn", label: "Learn" },
   { id: "settings", label: "Settings" },
@@ -60,6 +62,7 @@ function Banners({ live }: { live: LiveState }) {
 
 function Page({ tab, live }: { tab: TabId; live: LiveState }) {
   if (tab === "trade") return <Trade live={live} />;
+  if (tab === "practice") return <Practice />;
   if (tab === "portfolio") return <Portfolio live={live} />;
   if (tab === "learn") return <Learn />;
   if (tab === "settings") return <Settings live={live} />;

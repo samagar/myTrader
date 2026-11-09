@@ -352,6 +352,38 @@ export interface SymbolView {
   watching: boolean;
 }
 
+export interface PaperRow {
+  id: number;
+  symbol: string;
+  side: "long" | "short";
+  style: "day" | "swing";
+  source: "morning" | "trade_now" | "search";
+  setup: string | null;
+  qty: number;
+  entry: string;
+  stop: string;
+  target: string;
+  risk_usd: string;
+  opened_at: string;
+  state: "open" | "target" | "stop" | "timeout" | "manual";
+  exit_price: string | null;
+  closed_at: string | null;
+  pnl: string | null;
+  r_multiple: string | null;
+  price: string | null;
+}
+
+export interface PaperView {
+  start_balance: string;
+  equity: string;
+  cash: string;
+  realized: string;
+  unrealized: string;
+  open: PaperRow[];
+  closed: PaperRow[];
+  stats: { trades: number; win_rate: string | null; expectancy_r: string | null };
+}
+
 export interface SearchHit { symbol: string; name: string; type: string; exchange: string }
 
 export interface AccountRow {

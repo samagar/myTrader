@@ -1,5 +1,6 @@
 """REST API. Replies go through to_json, so money is a string and unknown is null."""
 from datetime import date
+from decimal import Decimal
 import re
 from typing import Any, Literal
 
@@ -17,6 +18,7 @@ from mytrader.portfolio.tables import DailyBaseline
 from mytrader.engine import harvest as harvest_mod
 from mytrader.portfolio.accounts import mask
 from mytrader.providers import yahoo_search
+from mytrader.providers.base import ProviderError
 
 router = APIRouter(prefix="/api")
 
@@ -340,6 +342,85 @@ async def account_kind(request: Request, body: KindBody) -> Any:
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from None
     return to_json(container.accounts.view())
+
+
+async def _prices(container, symbols: list[str]) -> dict:
+    if not symbols:
+        return {}
+    try:
+        return {sym: q.price for sym, q in (await container.quote_provider.get_quotes(symbols)).items()}
+    except ProviderError:
+        return {}
+
+
+async def _paper_view(container) -> dict:
+    """Follow open practice trades through real bars, then price what is left."""
+    open_ = container.paper.open_symbols()
+    if open_ and container.signal_engine is not None:
+        now = container.clock()
+        bars = await container.signal_engine.bars_since(sorted({s for s, _ in open_}), min(t for _, t in open_), now)
+        container.paper.resolve(bars)
+    still = sorted({s for s, _ in container.paper.open_symbols()})
+    return container.paper.view(await _prices(container, still))
+
+
+@router.get("/paper")
+async def paper(request: Request) -> Any:
+    return to_json(await _paper_view(_container(request)))
+
+
+class PaperTradeBody(BaseModel):
+    symbol: str = Field(max_length=8)
+    side: Literal["long", "short"]
+    style: Literal["day", "swing"]
+    stop: Decimal
+    target: Decimal
+    source: Literal["morning", "trade_now", "search"]
+    setup: str | None = Field(None, max_length=40)
+
+
+@router.post("/paper/trade")
+async def paper_trade(request: Request, body: PaperTradeBody) -> Any:
+    """Practice an idea: fill it at the live price with pretend money."""
+    container = _container(request)
+    symbol = body.symbol.upper()
+    if not re.fullmatch(r"[A-Z0-9.\-]{1,8}", symbol):
+        raise HTTPException(422, detail="That doesn't look like a ticker.")
+    price = (await _prices(container, [symbol])).get(symbol)
+    if price is None:
+        raise HTTPException(502, detail="No live price for that ticker right now. Try again.")
+    try:
+        container.paper.open_trade(symbol, body.side, body.style, price, body.stop, body.target, body.source, body.setup)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return to_json(await _paper_view(container))
+
+
+@router.post("/paper/{trade_id}/close")
+async def paper_close(request: Request, trade_id: int) -> Any:
+    container = _container(request)
+    view = await _paper_view(container)
+    row = next((r for r in view["open"] if r["id"] == trade_id), None)
+    if row is None:
+        raise HTTPException(404, detail="No such open practice trade.")
+    if row["price"] is None:
+        raise HTTPException(502, detail="No live price right now. Try again.")
+    container.paper.close_trade(trade_id, row["price"])
+    return to_json(await _paper_view(container))
+
+
+class PaperResetBody(BaseModel):
+    balance: Decimal = Decimal("20000")
+
+
+@router.post("/paper/reset")
+async def paper_reset(request: Request, body: PaperResetBody) -> Any:
+    container = _container(request)
+    try:
+        container.paper.reset(body.balance)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return to_json(await _paper_view(container))
 
 
 class LearnBody(BaseModel):

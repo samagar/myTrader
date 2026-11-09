@@ -442,3 +442,9 @@ input.wide { width: 100%; }
 .field-clear { position: absolute; right: 6px; border: 0; background: transparent; color: var(--muted); width: 26px; height: 26px; border-radius: 50%; cursor: pointer; font-size: 12px; }
 .field-clear:hover { background: var(--seg); color: var(--text); }
 .search .field { width: 100%; }
+
+/* practice */
+.practice-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; background: var(--raised); border-radius: 10px; }
+.practice-action .note { flex-basis: 100%; margin: 0; }
+.position { padding: 12px 14px; }
+.more-ideas { width: 100%; }
