@@ -246,6 +246,45 @@ export interface NewsItem {
   lean: "bullish" | "bearish" | "neutral";
 }
 
+export interface IndicativePlan {
+  entry: string;
+  stop: string;
+  target: string;
+  risk_pct: string;
+  reward_risk: string;
+  hold: string;
+}
+
+export interface LiveRule {
+  setup: string;
+  side: "long" | "short";
+  status: "firing" | "fired_earlier" | "not_met";
+  allowed: boolean;
+  plan: { entry_low: string; entry_high: string; stop: string; target: string; reward_risk: string } | null;
+}
+
+export interface LiveCheckView {
+  state: "ok" | "closed" | "no_data";
+  message?: string;
+  price?: string;
+  vwap?: string | null;
+  rvol?: string | null;
+  gap_pct?: string | null;
+  range_high?: string | null;
+  range_low?: string | null;
+  as_of?: string;
+  rules?: LiveRule[];
+  verdict?: string;
+  caution?: string;
+}
+
+export interface LearningDay {
+  day: string;
+  lesson_id: string;
+  symbol: string | null;
+  example: string;
+}
+
 export interface MorningEntry {
   symbol: string;
   side: "buy" | "short" | "watch";
@@ -261,6 +300,7 @@ export interface MorningEntry {
   news_lean: "bullish" | "bearish" | "neutral";
   why: string[];
   against: string[];
+  plan?: IndicativePlan | null;
   source: "scan" | "watchlist";
   readings: Reading[];
   news: NewsItem[];
@@ -317,6 +357,8 @@ export interface SearchHit { symbol: string; name: string; type: string; exchang
 export interface AccountRow {
   id: string; // masked
   kind: "regular" | "day";
+  is_new?: boolean;
+  first_seen?: string | null;
   equity: Money;
   day_change: Money | null;
   day_pct: Percent | null;

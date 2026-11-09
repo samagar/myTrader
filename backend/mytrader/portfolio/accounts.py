@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal, NamedTuple
 
-from sqlalchemy import Date, Engine, String, select
+from sqlalchemy import Boolean, Date, Engine, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from mytrader.db import Base, session_scope
@@ -26,6 +26,16 @@ class AccountKind(Base):
 
     account_id: Mapped[str] = mapped_column(String, primary_key=True)
     kind: Mapped[str] = mapped_column(String)
+
+
+class AccountSeen(Base):
+    """When an account first showed up, and whether you have classified it since."""
+
+    __tablename__ = "account_seen"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    first_seen: Mapped[date] = mapped_column(Date)
+    confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class AccountDay(Base):
@@ -59,7 +69,7 @@ def _pct(amount: Decimal | None, base: Decimal | None) -> Decimal | None:
 class AccountBook:
     def __init__(self, engine: Engine, clock: Callable[[], datetime]) -> None:
         self._engine, self._clock = engine, clock
-        Base.metadata.create_all(engine, tables=[AccountKind.__table__, AccountDay.__table__])
+        Base.metadata.create_all(engine, tables=[AccountKind.__table__, AccountDay.__table__, AccountSeen.__table__])
         self._backfilled = False
 
     # --- classification -----------------------------------------------------------------
@@ -83,6 +93,9 @@ class AccountBook:
                     s.add(AccountKind(account_id=a, kind=kind))
                 else:
                     row.kind = kind
+                seen = s.get(AccountSeen, a)
+                if seen is not None:
+                    seen.confirmed = True
 
     # --- recording ----------------------------------------------------------------------
 
@@ -102,6 +115,7 @@ class AccountBook:
                     row.realized = realized[a.account_id]
                 if s.get(AccountKind, a.account_id) is None:
                     s.add(AccountKind(account_id=a.account_id, kind="regular"))
+                    s.add(AccountSeen(account_id=a.account_id, first_seen=day, confirmed=False))
 
     async def backfill(self, account_ids: list[str], fetch: Callable[[date], Awaitable[dict[str, Decimal]]]) -> None:
         """Fill realized P&L for this month's earlier trading days, once."""
@@ -138,6 +152,7 @@ class AccountBook:
         first = (month or today).replace(day=1)
         kinds = self.kinds()
         with session_scope(self._engine) as s:
+            fresh = {r.account_id: r.first_seen for r in s.scalars(select(AccountSeen)) if not r.confirmed}
             rows = [_Row(r.day, r.account_id, r.equity, r.realized)
                     for r in s.scalars(select(AccountDay).order_by(AccountDay.day))]
         by_acct: dict[str, list[AccountDay]] = {}
@@ -153,6 +168,7 @@ class AccountBook:
             realized = latest.realized if latest.day == today else None
             accounts.append({
                 "id": mask(acct), "kind": kinds.get(acct, "regular"), "equity": latest.equity,
+                "is_new": acct in fresh, "first_seen": fresh.get(acct),
                 "day_change": change, "day_pct": _pct(change, prior.equity if prior else None),
                 "realized": realized,
                 "unrealized": (change - realized) if change is not None and realized is not None else None,

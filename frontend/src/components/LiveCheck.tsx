@@ -1,0 +1,77 @@
+import { useState } from "react";
+import { getJson } from "../api/client";
+import type { IndicativePlan, LiveCheckView } from "../api/types";
+
+const NAMES: Record<string, string> = {
+  orb_long: "Opening range breakout (long)", orb_short: "Opening range breakdown (short)",
+  vwap_reclaim_long: "VWAP reclaim (long)", vwap_loss_short: "VWAP loss (short)",
+};
+const STATUS = { firing: "Firing now", fired_earlier: "Fired earlier", not_met: "Not met" } as const;
+const money = (v: string | null | undefined) => (v == null ? "—" : `$${Number(v).toFixed(2)}`);
+
+/** Suggested levels from the last close. Starting points to confirm against the live price. */
+export function PlanTiles({ plan, side }: { plan: IndicativePlan; side: "buy" | "short" }) {
+  return (
+    <div>
+      <h3 className="h">Suggested levels · {side === "buy" ? "buy" : "short"}</h3>
+      <div className="plan">
+        <div className="tile"><span className="lbl">Entry near</span><b>{money(plan.entry)}</b></div>
+        <div className="tile"><span className="lbl">Stop</span><b className="down">{money(plan.stop)}</b><span className="lbl">risk {plan.risk_pct}%</span></div>
+        <div className="tile"><span className="lbl">Target</span><b className="up">{money(plan.target)}</b><span className="lbl">{Number(plan.reward_risk)}:1 reward to risk</span></div>
+        <div className="tile"><span className="lbl">Hold</span><b>{plan.hold}</b></div>
+      </div>
+      <p className="lbl note">Worked out from yesterday's close and typical daily move. Re-check against the live price before entering.</p>
+    </div>
+  );
+}
+
+/** Asks the live engine how a ticker stands against the day-trade rules right now. */
+export function LiveCheck({ symbol }: { symbol: string }) {
+  const [view, setView] = useState<LiveCheckView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await getJson<LiveCheckView>(`/api/symbol/${encodeURIComponent(symbol)}/live`));
+    } catch {
+      setError("Couldn't run the live check. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="live-check" aria-label={`${symbol} Trade now check`}>
+      <div className="row">
+        <h3 className="h">Trade now check</h3>
+        <button type="button" onClick={run} disabled={busy}>{busy ? "Checking…" : view ? "Check again" : "Run live check"}</button>
+      </div>
+      {error && <p className="down note" role="alert">{error}</p>}
+      {view && view.state !== "ok" && <p className="lbl">{view.message}</p>}
+      {view && view.state === "ok" && (
+        <div className="stack tight">
+          <p className="callout"><b>{view.verdict}</b></p>
+          <div className="plan">
+            <div className="tile"><span className="lbl">Price</span><b>{money(view.price)}</b></div>
+            <div className="tile"><span className="lbl">VWAP</span><b>{money(view.vwap)}</b></div>
+            <div className="tile"><span className="lbl">Relative volume</span><b>{view.rvol == null ? "—" : `${Number(view.rvol).toFixed(1)}x`}</b></div>
+            <div className="tile"><span className="lbl">Gap at open</span><b>{view.gap_pct == null ? "—" : `${Number(view.gap_pct).toFixed(1)}%`}</b></div>
+            <div className="tile"><span className="lbl">Opening range</span><b>{money(view.range_low)}–{money(view.range_high)}</b></div>
+          </div>
+          <ul className="plain stack tight" aria-label="Day-trade rules">
+            {view.rules?.map((r) => (
+              <li key={r.setup} className="rule-row">
+                <b>{NAMES[r.setup] ?? r.setup}</b>
+                <span className={`chip ${r.status}`}>{STATUS[r.status]}</span>
+                <span className="lbl">{r.allowed ? "Trade now may use it" : "Not proven: ignored by Trade now"}</span>
+                {r.plan && <span className="lbl">Entry {money(r.plan.entry_low)}–{money(r.plan.entry_high)} · Stop {money(r.plan.stop)} · Target {money(r.plan.target)}</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="lbl note">{view.caution}</p>
+        </div>
+      )}
+    </section>
+  );
+}

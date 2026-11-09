@@ -1,5 +1,6 @@
 """REST API. Replies go through to_json, so money is a string and unknown is null."""
 from datetime import date
+import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -259,6 +260,19 @@ async def symbol_info(request: Request, symbol: str) -> Any:
     })
 
 
+@router.get("/symbol/{symbol}/live")
+async def symbol_live(request: Request, symbol: str) -> Any:
+    """Trade now check for any ticker: live bars against each day-trade rule."""
+    container = _container(request)
+    engine = container.signal_engine
+    if engine is None:
+        raise HTTPException(503, detail="Live checks aren't available right now.")
+    symbol = symbol.upper()
+    if not re.fullmatch(r"[A-Z0-9.\-]{1,8}", symbol):
+        raise HTTPException(422, detail="That doesn't look like a ticker.")
+    return to_json(await engine.live_check(symbol, container.clock()))
+
+
 class ChatTurn(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(max_length=4000)
@@ -326,6 +340,23 @@ async def account_kind(request: Request, body: KindBody) -> Any:
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from None
     return to_json(container.accounts.view())
+
+
+class LearnBody(BaseModel):
+    lesson_id: str = Field(max_length=40)
+    symbol: str | None = Field(None, max_length=12)
+    example: str = Field("", max_length=600)
+
+
+@router.get("/learn")
+async def learn_history(request: Request) -> Any:
+    """Every day's saved lesson and example, newest first."""
+    return to_json(_container(request).learning.history())
+
+
+@router.post("/learn/today")
+async def learn_today(request: Request, body: LearnBody) -> Any:
+    return to_json(_container(request).learning.save_today(body.lesson_id, body.symbol, body.example))
 
 
 @router.get("/harvest")

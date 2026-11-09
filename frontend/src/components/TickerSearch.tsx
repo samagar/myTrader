@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ApiError, getJson, request, sendJson } from "../api/client";
 import type { SearchHit, SymbolView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
+import { LiveCheck, PlanTiles } from "./LiveCheck";
 import { Technicals } from "./Technicals";
 
 function compact(n: number | null): string {
@@ -92,6 +93,8 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
             ) : (
               <p className="lbl">Not enough price history here for a technical read.</p>
             )}
+            {a?.plan && a.side !== "watch" && <PlanTiles plan={a.plan} side={a.side} />}
+            <LiveCheck symbol={symbol} />
             <AskSonnet symbol={symbol} />
             {v.news.length > 0 && (
               <div>

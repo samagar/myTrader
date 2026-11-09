@@ -64,3 +64,10 @@ def test_backfill_fills_earlier_days_once(book):
     asyncio.run(book.backfill(["111111"], fetch))
     assert [d.isoformat() for d in calls] == ["2026-11-02", "2026-11-03"]
     assert book.view()["month_gain"] == D("20")
+
+
+def test_a_new_account_is_flagged_until_you_classify_it(book):
+    book.record([snap("111111", "30000")], {"111111": D(0)})
+    assert book.view()["accounts"][0]["is_new"] is True
+    book.set_kind(mask("111111"), "regular")
+    assert book.view()["accounts"][0]["is_new"] is False

@@ -19,7 +19,10 @@ from mytrader.engine.guardrails import Guard, evaluate
 from mytrader.engine.risk import plan_trade
 from mytrader.engine.score import score
 from mytrader.engine.setup_stats import PRACTICE_RULES, SetupStatsRow, is_live_allowed, load_stats
-from mytrader.engine.setups import RVOL_MAX_SESSIONS, SETUPS, base_candidate, build_context, session_volume_curve
+from mytrader.engine.indicators import opening_range
+from mytrader.engine.setups import (
+    RVOL_MAX_SESSIONS, SETUPS, base_candidate, build_context, first_trigger_bar, session_volume_curve,
+)
 from mytrader.engine.signals import Signal, SignalStore
 from mytrader.models import Bar, Quote
 from mytrader.portfolio.calendar import NY, is_market_open, xnys
@@ -260,6 +263,57 @@ class SignalEngine:
                 log.warning("Scan failed for %s: %s", symbol, type(exc).__name__)
         await self._alert(made, guard)
         return made
+
+    async def live_check(self, symbol: str, now: datetime) -> dict:
+        """Where one stock stands against each day-trade rule right now, from live bars. Works for
+        any ticker; it records nothing and raises no alert."""
+        if not is_market_open(now):
+            return {"state": "closed", "message": "The market is closed. Live checks run from 9:30 to 4:00 New York time."}
+        day = now.astimezone(NY).date()
+        session_open = xnys().session_open(day.isoformat()).to_pydatetime()
+        bars = (await self._fetch(self._intraday, [symbol], "1Min", session_open, now)).get(symbol, [])
+        if not bars:
+            return {"state": "no_data", "message": "No live bars for this ticker yet."}
+        daily = (await self._daily_bars([symbol], now)).get(symbol, [])
+        await self._volume_history([symbol], now)
+        ctx = build_context(symbol, now, bars, daily[-DAILY_WINDOW:], self._curves.get(symbol, {}))
+        if not ctx.bars_1m:
+            return {"state": "no_data", "message": "No finished minute bars yet today."}
+        price = ctx.bars_1m[-1].close
+        rng = opening_range(ctx.bars_1m, 15)
+        gap = (ctx.bars_1m[0].open / ctx.prior.close - 1) * 100 if ctx.prior and ctx.prior.close else None
+        facts = await self._facts.get(symbol)
+        equity = self._equity() or Decimal("100000")
+        rows = []
+        for name in INTRADAY:
+            fired = first_trigger_bar(name, ctx)
+            trigger = SETUPS[name](ctx)
+            usable = name in self._usable([name])
+            plan = None
+            if fired is not None:
+                t = trigger or SETUPS[name](replace(ctx, bars_1m=ctx.bars_1m[: fired + 1], now=ctx.bars_1m[fired].ts + timedelta(minutes=1)))
+                p = plan_trade(t, ctx, equity, facts, self._settings) if t else None
+                if p is not None:
+                    plan = {"entry_low": p.entry_low, "entry_high": p.entry_high, "stop": p.stop, "target": p.target,
+                            "reward_risk": p.reward_risk}
+            rows.append({
+                "setup": name, "side": "long" if name.endswith("long") else "short",
+                "status": "firing" if trigger is not None else "fired_earlier" if fired is not None else "not_met",
+                "allowed": usable, "plan": plan,
+            })
+        live = [r for r in rows if r["status"] == "firing" and r["allowed"]]
+        if live:
+            verdict = f"{len(live)} rule(s) firing now that you are allowed to act on."
+        elif any(r["status"] != "not_met" for r in rows):
+            verdict = "A rule has fired, but it is either unproven (Trade now ignores it) or no longer fresh. Don't chase."
+        else:
+            verdict = "No day-trade rule is met right now. Nothing to act on."
+        return {
+            "state": "ok", "price": price, "vwap": ctx.vwap, "rvol": ctx.rvol, "gap_pct": gap,
+            "range_high": rng[0] if rng else None, "range_low": rng[1] if rng else None,
+            "as_of": ctx.bars_1m[-1].ts, "rules": rows, "verdict": verdict,
+            "caution": "None of the day-trade rules has passed its backtest, so none is proven. Treat this as a status check, not advice.",
+        }
 
     async def _alert(self, made: list[Signal], guard: Guard | None) -> None:
         """Phone alerts only when the loss limit can be checked."""

@@ -192,11 +192,12 @@ function AccountKinds() {
     <section className="card" aria-labelledby="acct-h">
       <h2 className="h" id="acct-h">Accounts</h2>
       <p className="lbl">Mark which accounts you day trade in. The Portfolio tab groups its totals and calendar by this.</p>
-      {rows.length === 0 && <p className="muted">Accounts appear after the first sync.</p>}
+      {rows.length === 0 && <p className="muted">Accounts appear after the first sync. A new Robinhood account shows up here on the next sync, marked New until you pick its type.</p>}
       <ul className="plain acct-list">
         {rows.map((a) => (
           <li key={a.id} className="row">
             <b>{a.id}</b>
+            {a.is_new && <span className="chip firing" title={`First seen ${a.first_seen ?? "recently"}`}>New · choose a type</span>}
             <div className="pills" role="group" aria-label={`Type of account ${a.id}`}>
               <button type="button" className="pill-btn" aria-pressed={a.kind === "regular"} onClick={() => set(a.id, "regular")}>Regular</button>
               <button type="button" className="pill-btn" aria-pressed={a.kind === "day"} onClick={() => set(a.id, "day")}>Day trading</button>

@@ -32,6 +32,32 @@ def completed(bars: list[Bar], now: datetime) -> list[Bar]:
     return [b for b in bars if b.ts.astimezone(NY).date() < local.date()]
 
 
+def indicative_plan(side: str, style: str, t: Technicals) -> dict | None:
+    """Rough entry, stop and target from yesterday's chart, so a pick comes with levels. Entry is
+    the last close; the stop is a typical move away (1.5 for a swing), pulled in to the 20-day
+    support or resistance when that is near; the target is twice the risk. Confirm against the live
+    price: these are starting points, not a risk plan."""
+    if side == "watch":
+        return None
+    sign = Decimal(1) if side == "buy" else Decimal(-1)
+    atr = t.close * t.atr_pct / 100
+    stop = t.close - sign * atr * (Decimal("1.5") if style == "swing" else Decimal(1))
+    level = t.support if side == "buy" else t.resistance
+    near = level - sign * atr / 10  # just beyond the level
+    if (near - stop) * sign > 0 and (t.close - near) * sign >= atr / 2:
+        stop = near
+    risk = (t.close - stop) * sign
+    if risk <= 0:
+        return None
+    cent = Decimal("0.01")
+    return {
+        "entry": t.close.quantize(cent), "stop": stop.quantize(cent),
+        "target": (t.close + sign * 2 * risk).quantize(cent),
+        "risk_pct": (risk / t.close * 100).quantize(Decimal("0.1")), "reward_risk": Decimal(2),
+        "hold": "about 2 to 5 sessions" if style == "swing" else "close the same day",
+    }
+
+
 def _entry(t: Technicals, news: list[Headline], shortable: bool | None, source: str) -> dict:
     lean = symbol_lean(news)
     combined = float(t.tilt) * 0.6 + lean * 0.4
@@ -55,6 +81,7 @@ def _entry(t: Technicals, news: list[Headline], shortable: bool | None, source: 
         "close": t.close, "change_pct": t.change_pct, "atr_pct": t.atr_pct, "two_pct_days": t.two_pct_days,
         "support": t.support, "resistance": t.resistance, "as_of": t.as_of,
         "news_lean": "bullish" if lean > 0 else "bearish" if lean < 0 else "neutral",
+        "plan": indicative_plan(side, style, t),
         "why": why, "against": against, "source": source,
         "readings": [{"name": r.name, "value": r.value, "stance": r.stance, "note": r.note} for r in t.readings],
         "news": [{"title": h.title, "source": h.source, "url": h.url, "ts": h.ts, "catalyst": h.catalyst,

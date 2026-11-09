@@ -129,3 +129,18 @@ export function lessonOfTheDay(date: Date): Lesson {
   const day = Math.floor(date.getTime() / 86_400_000);
   return LESSONS[day % LESSONS.length];
 }
+
+/** A worked example with numbers for each lesson. Shown under the lesson. */
+export const WORKED: Record<string, string> = {
+  ma: "A stock closes at $52 with its 50-day average at $47. It is 10.6% above the line, so a pullback toward $47 is common. Buying there with a stop under $45 risks about $2 to make a move back to $52.",
+  rsi: "RSI hits 78 after five up days and the stock is $60. Buying now means chasing. Waiting for RSI to cool to the 50s, perhaps a pullback to $57, gives a better entry and a closer stop.",
+  macd: "MACD is above its signal line but the gap has shrunk for three days while price keeps rising. That fade often shows up before a pause. Tighten your stop or take part of the profit.",
+  boll: "Band width falls to its narrowest in 6 months, then price closes outside the upper band on double volume. A squeeze that resolves with volume is more reliable than one that drifts out on thin trading.",
+  volume: "A breakout above $40 on 3x average volume shows many buyers. The same break on half the usual volume is more likely to fail and fall back under $40.",
+  atr: "A $50 stock moves about 3% ($1.50) a day. A day-trade stop under $0.40 sits inside normal noise and is hit by chance. A stop about 1x the typical move is $1.50 away, so size the shares to risk only what you chose.",
+  orb: "The first 15 minutes trade between $98.20 and $99.40. A close above $99.40 on rising volume is the signal. The stop goes near the middle of the range, about $98.80, and the target is twice that risk.",
+  r: "Risk $50 per trade. A win that makes $100 is +2R, a loss is -1R. If you win 40% of trades at +2R and lose 60% at -1R, the average is 0.4 x 2 - 0.6 x 1 = +0.2R per trade, or $10.",
+  pdt: "Under $25,000 in a margin account, a fourth day trade within 5 business days flags you as a pattern day trader and can restrict the account for 90 days. Count your round trips before you open a new one.",
+  short: "You short 100 shares at $20 with a stop at $21: the risk is $100. If a takeover pushes it to $35 overnight, the loss is $1,500. A short has no cap, so the stop and the size matter more than on a long.",
+  tlh: "You hold a stock down $1,200 and sell it, then buy a similar ETF the same day. The loss offsets other gains, and you stay invested. Buying the same stock within 30 days before or after the sale would disallow the loss.",
+};

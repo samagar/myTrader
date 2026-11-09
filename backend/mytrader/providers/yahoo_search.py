@@ -3,10 +3,28 @@ Best effort: a failure gives an empty answer, never an exception."""
 import asyncio
 import logging
 import re
+import time
 from decimal import Decimal
 
 log = logging.getLogger(__name__)
 SYMBOL = re.compile(r"^[A-Z0-9.\-^=]{1,12}$")
+
+
+INFO_TTL = 600  # seconds a ticker's facts stay fresh
+SEARCH_TTL = 3600
+_cache: dict[tuple, tuple[float, object]] = {}
+
+
+def _cached(key: tuple, ttl: float):
+    hit = _cache.get(key)
+    return hit[1] if hit and time.monotonic() - hit[0] < ttl else None
+
+
+def _remember(key: tuple, value):
+    """Only good answers are kept, so a failed lookup is retried next time, not served again."""
+    if len(_cache) > 500:
+        _cache.clear()
+    _cache[key] = (time.monotonic(), value)
 
 
 def _search(q: str) -> list[dict]:
@@ -47,8 +65,13 @@ async def search(q: str) -> list[dict]:
     q = q.strip()
     if not q or len(q) > 30:
         return []
+    if (hit := _cached(("s", q.lower()), SEARCH_TTL)) is not None:
+        return hit
     try:
-        return await asyncio.to_thread(_search, q)
+        found = await asyncio.to_thread(_search, q)
+        if found:
+            _remember(("s", q.lower()), found)
+        return found
     except Exception as exc:  # noqa: BLE001
         log.warning("Ticker search unavailable: %s", type(exc).__name__)
         return []
@@ -58,8 +81,13 @@ async def info(symbol: str) -> dict | None:
     symbol = symbol.strip().upper()
     if not SYMBOL.match(symbol):
         return None
+    if (hit := _cached(("i", symbol), INFO_TTL)) is not None:
+        return hit
     try:
-        return await asyncio.to_thread(_info, symbol)
+        facts = await asyncio.to_thread(_info, symbol)
+        if facts is not None:
+            _remember(("i", symbol), facts)
+        return facts
     except Exception as exc:  # noqa: BLE001
         log.warning("Ticker info unavailable: %s", type(exc).__name__)
         return None

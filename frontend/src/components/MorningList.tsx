@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { MorningEntry, MorningView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
 import { AskSonnet } from "./AskSonnet";
+import { LiveCheck, PlanTiles } from "./LiveCheck";
 import { Technicals } from "./Technicals";
 
 const SIDE = { buy: "Buy", short: "Short", watch: "Watch" } as const;
@@ -43,6 +44,8 @@ function Detail({ e, onOpen }: { e: MorningEntry; onOpen: (s: string) => void })
         <div className="tile"><span className="lbl">Resistance (20 days)</span><b>${Number(e.resistance).toFixed(2)}</b></div>
         <div className="tile"><span className="lbl">Typical move</span><b>{Number(e.atr_pct).toFixed(1)}% a day</b><span className="lbl">2%+ range on {Number(e.two_pct_days).toFixed(0)}% of days</span></div>
       </div>
+      {e.plan && e.side !== "watch" && <PlanTiles plan={e.plan} side={e.side} />}
+      <LiveCheck symbol={e.symbol} />
       {e.why.length > 0 && <div><h3 className="h">Why it's on the list</h3><ul>{e.why.map((w) => <li key={w}>{w}</li>)}</ul></div>}
       {e.against.length > 0 && <div><h3 className="h warn">Against it</h3><ul>{e.against.map((w) => <li key={w}>{w}</li>)}</ul></div>}
       <div><h3 className="h">Technical analysis</h3><Technicals readings={e.readings} /></div>

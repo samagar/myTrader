@@ -16,5 +16,5 @@ test("shows today's lesson and the topic filter narrows the list", () => {
   expect(list).toHaveTextContent("wash-sale");
   expect(list).not.toHaveTextContent("RSI");
   fireEvent.click(screen.getByRole("button", { name: /tax-loss harvesting/i }));
-  expect(screen.getByText(/30 days before or after/i)).toBeInTheDocument();
+  expect(screen.getAllByText(/30 days before or after/i).length).toBeGreaterThan(0);
 });

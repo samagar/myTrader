@@ -51,3 +51,24 @@ def test_watchlist_add_cleans_and_rejects():
         w.add("not a ticker!")
     w.remove("aapl")
     assert w.symbols() == []
+
+
+def _tech(closes):
+    from mytrader.engine.technicals import analyze
+    return analyze("X", bars(closes))
+
+
+def test_indicative_plan_for_a_buy_has_stop_below_and_target_at_twice_the_risk():
+    from mytrader.engine.morning import indicative_plan
+    t = _tech([100 + i * 0.5 for i in range(80)])
+    plan = indicative_plan("buy", "day", t)
+    assert plan["stop"] < plan["entry"] < plan["target"]
+    assert plan["target"] - plan["entry"] == pytest.approx((plan["entry"] - plan["stop"]) * 2, abs=Decimal("0.02"))
+
+
+def test_indicative_plan_for_a_short_mirrors_and_watch_has_none():
+    from mytrader.engine.morning import indicative_plan
+    t = _tech([200 - i * 0.5 for i in range(80)])
+    plan = indicative_plan("short", "swing", t)
+    assert plan["target"] < plan["entry"] < plan["stop"]
+    assert indicative_plan("watch", "day", t) is None
