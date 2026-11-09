@@ -29,7 +29,7 @@ class LearningLog:
         Base.metadata.create_all(engine, tables=[DailyLearning.__table__])
 
     def save_today(self, lesson_id: str, symbol: str | None, example: str) -> dict:
-        """Keeps the first example saved today; later calls change nothing."""
+        """Keeps the first example saved today; a day saved without an example takes the first one that comes."""
         day = self._clock().astimezone(NY).date()
         with session_scope(self._engine) as s:
             row = s.get(DailyLearning, day)
@@ -38,7 +38,7 @@ class LearningLog:
                                     example=example[:600])
                 s.add(row)
             elif not row.example and example:
-                row.symbol, row.example = (symbol or None) and symbol[:12], example[:600]
+                row.lesson_id, row.symbol, row.example = lesson_id[:40], (symbol or None) and symbol[:12], example[:600]
             return {"day": row.day, "lesson_id": row.lesson_id, "symbol": row.symbol, "example": row.example}
 
     def history(self, limit: int = KEEP) -> list[dict]:
