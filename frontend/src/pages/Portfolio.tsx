@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SearchField } from "../components/SearchField";
 import { usePoll } from "../api/client";
 import type { AccountsView, LiveState } from "../api/types";
 import { HarvestPanel } from "../components/HarvestPanel";
@@ -96,7 +97,7 @@ export function Portfolio({ live }: { live: LiveState }) {
                       <button key={x.id} type="button" className="pill-btn" aria-pressed={pill === x.id} onClick={() => setPill(x.id)}>{x.label}</button>
                     ))}
                   </div>
-                  <input type="search" aria-label="Filter holdings" placeholder="Filter by symbol…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+                  <SearchField label="Filter holdings" placeholder="Filter by symbol…" value={filter} onValue={setFilter} />
                 </div>
                 {all.length === 0 ? (
                   <div className="invite">

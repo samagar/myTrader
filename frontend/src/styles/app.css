@@ -432,3 +432,13 @@ body { font-size: 14px; letter-spacing: -0.003em; }
 input.wide { width: 100%; }
 .acct-id { display: inline-flex; flex-direction: column; gap: 2px; }
 .acct-name { font: inherit; font-weight: 600; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--raised); color: var(--text); min-width: 0; }
+
+/* shared search / filter field */
+.field { position: relative; display: flex; align-items: center; min-width: 0; flex: 1; }
+.field input { width: 100%; min-height: 38px; padding: 6px 34px 6px 36px; border-radius: 999px; font: inherit; background: var(--raised); color: var(--text); border: 1px solid var(--border); }
+.field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.field input::placeholder { color: var(--muted); }
+.field-icon { position: absolute; left: 12px; color: var(--muted); pointer-events: none; }
+.field-clear { position: absolute; right: 6px; border: 0; background: transparent; color: var(--muted); width: 26px; height: 26px; border-radius: 50%; cursor: pointer; font-size: 12px; }
+.field-clear:hover { background: var(--seg); color: var(--text); }
+.search .field { width: 100%; }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SearchField } from "./SearchField";
 import { usePoll } from "../api/client";
 import type { NewsItem } from "../api/types";
 
@@ -48,7 +49,7 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close news">✕</button>
       </div>
       <div className="news-search">
-        <input type="search" aria-label="Search news" placeholder="Search saved news: ticker, word…" value={text} onChange={(e) => setText(e.target.value)} />
+        <SearchField label="Search news" placeholder="Search saved news: ticker, word…" value={text} onValue={setText} />
         {searching && (
           <select aria-label="How far back" value={days} onChange={(e) => setDays(Number(e.target.value))}>
             <option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option>

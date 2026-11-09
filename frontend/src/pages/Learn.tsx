@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { SearchField } from "../components/SearchField";
 import { sendJson, usePoll } from "../api/client";
 import type { LearningDay, MorningView } from "../api/types";
 import { LESSONS, WORKED, lessonOfTheDay, type Lesson } from "../lib/lessons";
@@ -69,7 +70,7 @@ export function Learn() {
 
           <section className="stack tight" aria-label="Lesson library">
             <h2 className="h">All lessons</h2>
-            <input className="wide" type="search" aria-label="Search lessons" placeholder="Search lessons, e.g. RSI, stop, wash sale" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <SearchField label="Search lessons" placeholder="Search lessons, e.g. RSI, stop, wash sale" value={query} onValue={setQuery} />
             <div className="pills" role="group" aria-label="Topic">
               {TOPICS.map((t) => <button key={t} type="button" className="pill-btn" aria-pressed={topic === t} onClick={() => setTopic(t)}>{t}</button>)}
             </div>

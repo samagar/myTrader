@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SearchField } from "./SearchField";
 import { ApiError, request, sendJson } from "../api/client";
 import type { MorningEntry } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
@@ -36,7 +37,7 @@ export function WatchlistCard({ entries, missing, onOpen, onChange }: {
       {!collapsed && (
         <div className="stack tight">
           <form className="add-watch" onSubmit={add}>
-            <input aria-label="Ticker to watch" placeholder="Add ticker" value={text} maxLength={7} onChange={(e) => setText(e.target.value)} />
+            <SearchField label="Ticker to watch" placeholder="Add ticker" value={text} maxLength={7} onValue={setText} />
             <button type="submit" disabled={!text.trim()}>Add</button>
           </form>
           {error && <p className="down note" role="alert">{error}</p>}

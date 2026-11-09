@@ -1,4 +1,5 @@
 import { AskSonnet } from "./AskSonnet";
+import { SearchField } from "./SearchField";
 import { useEffect, useState } from "react";
 import { ApiError, getJson, request, sendJson } from "../api/client";
 import type { SearchHit, SymbolView } from "../api/types";
@@ -142,11 +143,11 @@ export function TickerSearch({ onOpen }: { onOpen: (symbol: string) => void }) {
 
   return (
     <div className="search" role="search">
-      <input
-        aria-label="Search any ticker"
+      <SearchField
+        label="Search any ticker"
         placeholder="Search any ticker or company"
         value={text}
-        onChange={(e) => { setText(e.target.value); setOpen(true); }}
+        onValue={(v) => { setText(v); setOpen(true); }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
