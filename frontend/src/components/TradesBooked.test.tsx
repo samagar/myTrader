@@ -65,7 +65,8 @@ test("open and closed can be shown together or alone; closed defaults to today",
   expect(screen.queryByText("AAPL")).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "Closed" })); // the last one stays on
   expect(screen.getByText("TSLA")).toBeInTheDocument();
-  fireEvent.change(screen.getByRole("combobox", { name: "Period" }), { target: { value: "All" } });
+  fireEvent.click(screen.getByRole("button", { name: "Period" }));
+  fireEvent.click(screen.getByRole("radio", { name: "All time" }));
   expect(screen.getByText("AMD")).toBeInTheDocument();
 });
 

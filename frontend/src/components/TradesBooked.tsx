@@ -36,7 +36,7 @@ function shiftMonth(month: string, by: number): string {
 const summaryOf = (names: string[]) => (names.length === 0 ? "None" : names.length <= 2 ? names.join(", ") : `${names.length} selected`);
 
 /** A compact multi-select: a button showing the choice, opening a small list of checkboxes. */
-function Dropdown({ label, summary, children }: { label: string; summary: string; children: ReactNode }) {
+function Dropdown({ label, summary, children, close }: { label: string; summary: string; children: ReactNode; close?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -50,8 +50,8 @@ function Dropdown({ label, summary, children }: { label: string; summary: string
   return (
     <div className="fpick dropdown" ref={ref}>
       <span className="lbl">{label}</span>
-      <button type="button" className="drop-btn" aria-haspopup="true" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}>{summary} <span aria-hidden="true">▾</span></button>
-      {open && <div className="drop-pop" role="group" aria-label={`${label} options`}>{children}</div>}
+      <button type="button" className="drop-btn" aria-haspopup="true" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}>{summary}<svg className="chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5l3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+      {open && <div className="drop-pop" role="group" aria-label={`${label} options`} onClick={close ? () => setOpen(false) : undefined}>{children}</div>}
     </div>
   );
 }
@@ -215,19 +215,18 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
       <div className="filter-bar" aria-label="Filters">
         <Dropdown label="Accounts" summary={summaryOf([...list.filter((a) => chosen.has(a.id)).map(accountName), ...(withPractice ? ["Practice"] : [])])}>
           {list.map((a) => (
-            <label key={a.id} className="opt"><input type="checkbox" checked={chosen.has(a.id)} onChange={() => toggle(a.id)} />{accountName(a)}{a.kind === "day" ? " · Day" : ""}</label>
+            <label key={a.id} className="opt" data-on={chosen.has(a.id)}><input type="checkbox" checked={chosen.has(a.id)} onChange={() => toggle(a.id)} />{accountName(a)}{a.kind === "day" ? " · Day" : ""}</label>
           ))}
-          <label className="opt"><input type="checkbox" checked={withPractice} onChange={() => toggle(PRACTICE)} />Practice</label>
+          <label className="opt" data-on={withPractice}><input type="checkbox" checked={withPractice} onChange={() => toggle(PRACTICE)} />Practice</label>
         </Dropdown>
-        <label className="fpick">
-          <span className="lbl">Period</span>
-          <select value={period} onChange={(e) => setPeriod(e.target.value as Period)} aria-label="Period">
-            {PERIODS.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
-        </label>
+        <Dropdown label="Period" summary={period} close>
+          {PERIODS.map((p) => (
+            <label key={p} className="opt" data-on={p === period}><input type="radio" name="period" checked={p === period} onChange={() => setPeriod(p)} />{p === "Today" ? "Today" : "All time"}</label>
+          ))}
+        </Dropdown>
         <Dropdown label="State" summary={summaryOf(STATES.filter((s) => states.has(s)))}>
           {STATES.map((s) => (
-            <label key={s} className="opt"><input type="checkbox" checked={states.has(s)} onChange={() => toggleState(s)} />{s}</label>
+            <label key={s} className="opt" data-on={states.has(s)}><input type="checkbox" checked={states.has(s)} onChange={() => toggleState(s)} />{s}</label>
           ))}
         </Dropdown>
       </div>
