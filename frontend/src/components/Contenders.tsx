@@ -95,6 +95,8 @@ function Pill({ i, top, onOpen }: { i: Idea; top: boolean; onOpen: (s: string) =
   );
 }
 
+const closeLabel = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
 /** Section 1: what to consider for trading. The top five first, then the rest. */
 export function Contenders({ view, signals, marketOpen, onOpen }: {
   view: MorningView | null; signals: Signal[] | null; marketOpen: boolean; onOpen: (s: string) => void;
@@ -105,6 +107,10 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
   const topSymbols = useMemo(() => base.filter((i) => i.side !== "watch").slice(0, TOP).map((i) => i.symbol), [base]);
   const passed = useLiveTags(topSymbols, marketOpen);
   const ideas = useMemo(() => base.map((i) => (passed.has(i.symbol) ? { ...i, tag: true } : i)), [base, passed]);
+  const [updated, setUpdated] = useState<string | null>(null);
+  useEffect(() => {
+    if (view) setUpdated(new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
+  }, [view]);
   const list = ideas.filter((i) => matches(i, filter));
   const top = list.slice(0, TOP);
   const rest = list.slice(TOP, TOP + shown);
@@ -119,9 +125,10 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
         </div>
       </div>
       <p className="lbl sub">
-        {view?.as_of ? `Charts through the ${view.as_of} close, plus overnight news. ` : ""}
         {view?.building ? "Updating… " : ""}
-        A Trade now tag means the idea also passes the live rules right now. No tag means it did not, but it is still worth a look.
+        {marketOpen
+          ? `Last update ${updated ?? "just now"}`
+          : view?.as_of ? `Market close ${closeLabel(view.as_of)} + overnight` : ""}
       </p>
       <p className="legend lbl">
         <span className="swatch buy" /> Buy (go long) <span className="swatch short" /> Short (bet on a fall) · <b>Swing</b> = hold 2 to 5 days · <b>Day</b> = in and out the same day
