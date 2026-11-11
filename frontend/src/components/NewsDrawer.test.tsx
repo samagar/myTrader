@@ -28,3 +28,14 @@ test("at least one feed stays selected", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Financial" }));
   expect(screen.getByRole("button", { name: "Financial" })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("a story marked read goes away, and can be shown again", async () => {
+  localStorage.clear();
+  vi.stubGlobal("fetch", stubFetch({ "/api/news": [item("1", "us", "Congress votes"), item("2", "us", "Storm lands")] }).fn);
+  render(<NewsDrawer onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Mark read: Congress votes" }));
+  expect(screen.queryByText("Congress votes")).toBeNull();
+  expect(screen.getByText("Storm lands")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /1 read hidden/ }));
+  expect(screen.getByText("Congress votes")).toBeInTheDocument();
+});

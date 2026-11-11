@@ -19,9 +19,20 @@ const FEEDS = [
 type Feed = (typeof FEEDS)[number]["id"];
 const LABEL = Object.fromEntries(FEEDS.map((f) => [f.id, f.label])) as Record<Feed, string>;
 
-function Card({ n }: { n: NewsItem }) {
+const READ_KEY = "mytrader.newsRead";
+const idOf = (n: NewsItem) => n.id ?? n.url;
+function loadRead(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(READ_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function Card({ n, read, onRead }: { n: NewsItem; read: boolean; onRead: (id: string, on: boolean) => void }) {
   return (
-    <article className="ncard" data-cat={n.category}>
+    <article className="ncard" data-cat={n.category} data-read={read}>
       <div className="ncard-top">
         <span className="tickers">
           {n.category && <span className="cat-tag" data-cat={n.category}>{LABEL[n.category]}</span>}
@@ -38,7 +49,10 @@ function Card({ n }: { n: NewsItem }) {
             <span className={`lean ${n.lean}`}>{n.lean}</span>
           </span>
         ) : <span />}
-        <a className="know" href={n.url} target="_blank" rel="noopener noreferrer">Know more ↗</a>
+        <span className="ncard-actions">
+          <button type="button" className="btn btn-sm" onClick={() => onRead(idOf(n), !read)} aria-label={`${read ? "Mark unread" : "Mark read"}: ${n.title}`}>{read ? "↺ Unread" : "✓ Read"}</button>
+          <a className="know btn btn-sm btn-primary" href={n.url} target="_blank" rel="noopener noreferrer" onClick={() => onRead(idOf(n), true)}>Know more ↗</a>
+        </span>
       </div>
     </article>
   );
@@ -58,6 +72,17 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
   const toggle = (id: Feed) => setFeeds((cur) => (cur.includes(id) ? (cur.length > 1 ? cur.filter((f) => f !== id) : cur) : [...cur, id]));
   const items = usePoll<NewsItem[]>(path, 60_000);
   const [big, setBig] = useState(false);
+  const [read, setRead] = useState<string[]>(loadRead);
+  const [showRead, setShowRead] = useState(false);
+  const mark = (id: string, on: boolean) =>
+    setRead((cur) => {
+      const next = on ? (cur.includes(id) ? cur : [...cur, id].slice(-600)) : cur.filter((x) => x !== id);
+      try { localStorage.setItem(READ_KEY, JSON.stringify(next)); } catch { /* storage may be blocked */ }
+      return next;
+    });
+  const readSet = new Set(read);
+  const hidden = (items ?? []).filter((n) => readSet.has(idOf(n))).length;
+  const visible = (items ?? []).filter((n) => showRead || !readSet.has(idOf(n)));
   useEffect(() => {
     if (!big) return;
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setBig(false); };
@@ -83,8 +108,14 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
       <div className="ncards">
         {items === null && <p className="lbl">Loading…</p>}
         {items?.length === 0 && <p className="lbl">{searching ? "Nothing saved matches." : "No recent headlines."}</p>}
-        {items?.map((n) => <Card key={n.id ?? n.url} n={n} />)}
+        {items && items.length > 0 && visible.length === 0 && <p className="lbl">You're all caught up.</p>}
+        {visible.map((n) => <Card key={idOf(n)} n={n} read={readSet.has(idOf(n))} onRead={mark} />)}
       </div>
+      {hidden > 0 && (
+        <button type="button" className="btn btn-sm read-toggle" onClick={() => setShowRead(!showRead)}>
+          {showRead ? `Hide ${hidden} read` : `${hidden} read hidden · Show`}
+        </button>
+      )}
     </>
   );
   return (
