@@ -798,3 +798,11 @@ h1 { font-weight: 700; background: none; color: var(--text); -webkit-background-
 .topbar-right .icon-btn[aria-pressed="true"] { background: #fff; background-image: none; color: #0b5a62; border-color: #fff; box-shadow: 0 8px 20px -8px rgba(0,0,0,.45); }
 .topbar-right .pill { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.25); }
 .topbar-right .pill.demo { color: #ffe3a1; }
+
+/* tiles follow the teal header: a soft mint-to-cream wash */
+:root { --teal: #14a39a; --tile-bg: linear-gradient(145deg, color-mix(in srgb, var(--teal) 13%, var(--card)) 0%, var(--card) 62%, color-mix(in srgb, #f2c66d 9%, var(--card)) 100%); --tile-shadow: 0 1px 0 rgba(255,255,255,.55) inset, 0 10px 28px -16px rgba(8,90,95,.32); }
+:root[data-theme="dark"] { --tile-shadow: 0 1px 0 rgba(255,255,255,.05) inset, 0 12px 30px -16px rgba(0,0,0,.6); }
+.card, .today-strip .tile, .filter-bar, .trade-row, .stat, .position, .plan-tile { border-color: color-mix(in srgb, var(--border) 80%, var(--teal) 14%); }
+body { background: radial-gradient(900px 420px at 0% -10%, color-mix(in srgb, var(--teal) 10%, transparent), transparent 60%), var(--ground); background-attachment: fixed; }
+.field input { background: linear-gradient(145deg, color-mix(in srgb, var(--teal) 8%, var(--card)), var(--card)); }
+.toolbar .cal-toggle { background-image: linear-gradient(135deg, color-mix(in srgb, var(--teal) 22%, var(--card)), var(--card)); color: var(--teal); }
