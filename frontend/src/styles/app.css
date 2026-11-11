@@ -819,3 +819,8 @@ body { background: var(--ground); }
 .status-line { display: inline-flex; align-items: center; gap: 8px; width: fit-content; padding: 6px 14px; border-radius: 999px; font: 650 14.5px var(--font-text); letter-spacing: -0.01em; color: #0b5a62; background: color-mix(in srgb, var(--teal) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--teal) 35%, var(--border)); }
 .status-line::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--teal) 22%, transparent); }
 :root[data-theme="dark"] .status-line { color: #7fe3da; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 36px; }
+.legend-group { display: inline-flex; align-items: center; gap: 16px; }
+.legend-group > b:first-child { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.legend-group > span { display: inline-flex; align-items: center; gap: 7px; }

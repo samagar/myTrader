@@ -129,9 +129,10 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
           ? `Last update ${updated ?? "just now"}`
           : view?.as_of ? `Market close ${closeLabel(view.as_of)} + overnight` : ""}
       </p>
-      <p className="legend lbl">
-        <span className="swatch buy" /> Buy (go long) <span className="swatch short" /> Short (bet on a fall) · <b>Swing</b> = hold 2 to 5 days · <b>Day</b> = in and out the same day
-      </p>
+      <div className="legend" aria-label="Legend">
+        <span className="legend-group"><b>Colors</b><span><span className="swatch buy" /> Buy</span><span><span className="swatch short" /> Short (Short Sell)</span></span>
+        <span className="legend-group"><b>Hold</b><span><b>Swing</b> (2-5 days)</span><span><b>Day</b> (Same Day)</span></span>
+      </div>
       {view === null && <p className="card lbl">Loading…</p>}
       {view && list.length === 0 && (
         <p className="card lbl">{view.building ? "Building today's list. The first time takes a minute or two." : "Nothing matches this filter."}</p>
