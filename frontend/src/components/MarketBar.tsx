@@ -9,7 +9,7 @@ export function MarketBar() {
   if (!rows || rows.length === 0) return null;
   const trend = marketTrend(rows);
   return (
-    <>
+    <div className="market-row">
     <ul className="market-bar plain" aria-label="Market indexes">
       {rows.map((r) => (
         <li key={r.symbol} title={r.name}>
@@ -27,6 +27,6 @@ export function MarketBar() {
         <b>Market</b> {trend.text}
       </p>
     )}
-    </>
+    </div>
   );
 }
