@@ -123,7 +123,7 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
           ))}
         </div>
       </div>
-      <p className="lbl sub">
+      <p className="lbl sub status-line">
         {view?.building ? "Updating… " : ""}
         {marketOpen
           ? `Last update ${updated ?? "just now"}`

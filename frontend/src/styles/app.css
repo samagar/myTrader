@@ -814,3 +814,8 @@ body { background: radial-gradient(900px 420px at 0% -10%, color-mix(in srgb, va
 body { background: var(--ground); }
 .field input { background: linear-gradient(145deg, var(--card), color-mix(in srgb, var(--text) 5%, var(--card))); }
 .toolbar .cal-toggle { background-image: linear-gradient(135deg, var(--card), color-mix(in srgb, var(--text) 6%, var(--card))); color: var(--teal); }
+
+/* the market status line: a small teal badge */
+.status-line { display: inline-flex; align-items: center; gap: 8px; width: fit-content; padding: 6px 14px; border-radius: 999px; font: 650 14.5px var(--font-text); letter-spacing: -0.01em; color: #0b5a62; background: color-mix(in srgb, var(--teal) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--teal) 35%, var(--border)); }
+.status-line::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--teal) 22%, transparent); }
+:root[data-theme="dark"] .status-line { color: #7fe3da; }
