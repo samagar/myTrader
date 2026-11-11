@@ -10,8 +10,8 @@
   --warning: #f5b84b;
   --accent: #6ea8fe;
 
-  --font-text: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-text: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
   --radius: 12px;
   --gutter: 16px;
 }

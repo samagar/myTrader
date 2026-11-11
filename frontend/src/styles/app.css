@@ -438,8 +438,8 @@ input.wide { width: 100%; }
 .field input { width: 100%; min-height: 38px; padding: 6px 34px 6px 36px; border-radius: 999px; font: inherit; background: var(--raised); color: var(--text); border: 1px solid var(--border); }
 .field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 .field input::placeholder { color: var(--muted); }
-.field-icon { position: absolute; left: 12px; color: var(--muted); pointer-events: none; }
-.field-clear { position: absolute; right: 6px; border: 0; background: transparent; color: var(--muted); width: 26px; height: 26px; border-radius: 50%; cursor: pointer; font-size: 12px; }
+.field-icon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); display: block; color: var(--muted); pointer-events: none; }
+.field-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; padding: 0; line-height: 1; border: 0; background: transparent; color: var(--muted); width: 26px; height: 26px; border-radius: 50%; cursor: pointer; font-size: 12px; }
 .field-clear:hover { background: var(--seg); color: var(--text); }
 .search .field { width: 100%; }
 
@@ -450,7 +450,7 @@ input.wide { width: 100%; }
 .more-ideas { width: 100%; }
 
 /* ===== Single-page Trade: market bar, idea pills, movers, trades booked ===== */
-body { font-family: "Inter", var(--font-text); font-size: 15px; letter-spacing: -0.005em; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
+body { font-family: var(--font-text); font-size: 15px; letter-spacing: -0.003em; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 h1, h2, h3 { letter-spacing: -0.015em; }
 .h.big { font-size: 19px; }
 .market-bar { display: flex; gap: 8px; overflow-x: auto; padding: 8px var(--gutter); border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--card) 70%, transparent); margin: 0; }
@@ -600,3 +600,21 @@ h1, h2, h3 { letter-spacing: -0.015em; }
 .drop-pop .opt:hover { background: var(--card); }
 .toolbar .cal-toggle { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--accent); cursor: pointer; }
 .toolbar .cal-toggle:hover { border-color: var(--accent); }
+
+/* gradients, fades, type */
+body { background: radial-gradient(1200px 520px at 8% -8%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%), radial-gradient(900px 480px at 100% 0%, color-mix(in srgb, var(--up) 11%, transparent), transparent 55%), var(--ground); background-attachment: fixed; }
+h1, h2, h3, .num, .brand, .idea-pill b { font-weight: 700; }
+.num { letter-spacing: -0.01em; }
+h1 { font-size: 26px; font-weight: 800; background: linear-gradient(90deg, var(--text), color-mix(in srgb, var(--accent) 80%, var(--text))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.idea-pill[data-side="buy"] { background: linear-gradient(135deg, #1fbf7a, #7be3a8); border-color: transparent; color: #05241a; }
+.idea-pill[data-side="short"] { background: linear-gradient(135deg, #ff7a2f, #ffc069); border-color: transparent; color: #2a1403; }
+.idea-pill[data-side]:hover { box-shadow: 0 8px 20px rgba(0,0,0,.28); }
+.idea-pill .now-tag { background: linear-gradient(135deg, #0b0e13, #26314a); color: #fff; }
+.now-tag { background: linear-gradient(135deg, var(--accent), #8a63d2); color: #fff; }
+.now-tag, .idea-pill[data-side] .kind { animation: soft-fade 2.2s ease-in-out infinite; }
+@keyframes soft-fade { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .now-tag, .idea-pill[data-side] .kind { animation: none; } }
+.btn-primary, .actions button.primary, button.primary, .add-watch button, .chat-fab, .pill-tab[aria-selected="true"], .bubble.user { background-image: linear-gradient(135deg, var(--accent), #8a63d2); border-color: transparent; color: #fff; }
+.chip-button[aria-pressed="true"] { background-image: linear-gradient(135deg, var(--accent), #8a63d2); border-color: transparent; color: #fff; }
+.today-strip .tile, .card { background-image: linear-gradient(160deg, color-mix(in srgb, var(--accent) 7%, var(--card)), var(--card) 60%); }
+.toolbar .cal-toggle { background-image: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, var(--card)), var(--card)); }
