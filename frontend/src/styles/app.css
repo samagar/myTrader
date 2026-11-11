@@ -840,3 +840,6 @@ body { background: var(--ground); }
 @media (max-width: 900px) { .market-row { flex-wrap: wrap; } .market-row .trend-line { border-left: 0; padding: 0 var(--gutter) 8px; } }
 .market-row .market-bar { scrollbar-width: none; }
 .market-row .market-bar::-webkit-scrollbar { display: none; }
+.market-row .trend-line { white-space: normal; flex: 1 1 340px; line-height: 1.35; font-size: 14px; padding-top: 6px; padding-bottom: 6px; align-items: flex-start; }
+.market-row .trend-dot { margin-top: 5px; flex: 0 0 auto; }
+.market-row .trend-line b { margin-top: 1px; }

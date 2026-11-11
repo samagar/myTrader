@@ -12,15 +12,20 @@ export function marketTrend(rows: MarketRow[]): Trend | null {
   if (core.length === 0) return null;
   const avg = core.reduce((a, b) => a + b, 0) / core.length;
   const head: [Trend["tone"], string] =
-    avg >= 0.75 ? ["up", "Strong rally"]
-    : avg >= 0.25 ? ["up", "Steady gains"]
-    : avg > -0.25 ? ["flat", "Flat, choppy"]
-    : avg > -0.75 ? ["down", "Mild selling"]
-    : ["down", "Sharp sell-off"];
-  const notes: string[] = [];
+    avg >= 0.75 ? ["up", "Stocks are rallying strongly"]
+    : avg >= 0.25 ? ["up", "Stocks are drifting higher"]
+    : avg > -0.25 ? ["flat", "Stocks are flat and choppy"]
+    : avg > -0.75 ? ["down", "Stocks are under mild selling pressure"]
+    : ["down", "Stocks are sharply lower"];
   const qqq = pct("QQQ"), dia = pct("DIA"), spy = pct("SPY"), iwm = pct("IWM"), vix = pct("VIXY");
-  if (qqq !== null && dia !== null && Math.abs(qqq - dia) >= 0.3) notes.push(qqq > dia ? "tech leading" : "tech lagging");
-  if (iwm !== null && spy !== null && Math.abs(iwm - spy) >= 0.3) notes.push(iwm > spy ? "small caps leading" : "small caps lagging");
-  if (vix !== null && Math.abs(vix) >= 3) notes.push(vix > 0 ? "fear rising" : "fear easing");
-  return { tone: head[0], text: notes.length ? `${head[1]} · ${notes.join(", ")}` : head[1] };
+  const move = (v: number) => (Math.abs(v) < 0.05 ? "flat" : `${v > 0 ? "up" : "down"} ${Math.abs(v).toFixed(2)}%`);
+  const figures = [spy !== null ? `the S&P 500 ${move(spy)}` : "", qqq !== null ? `the Nasdaq ${move(qqq)}` : ""].filter(Boolean).join(" and ");
+  const first = `${head[1]}${figures ? `, with ${figures}` : ""}.`;
+  const clauses: string[] = [];
+  if (qqq !== null && dia !== null && Math.abs(qqq - dia) >= 0.3) clauses.push(`tech is ${qqq > dia ? "leading" : "lagging"} the Dow`);
+  if (iwm !== null && spy !== null && Math.abs(iwm - spy) >= 0.3) clauses.push(`small caps are ${iwm > spy ? "leading" : "lagging"}`);
+  if (vix !== null && Math.abs(vix) >= 3) clauses.push(`fear is ${vix > 0 ? "rising" : "easing"}`);
+  const joined = clauses.length > 1 ? `${clauses.slice(0, -1).join(", ")} and ${clauses[clauses.length - 1]}` : clauses[0];
+  const second = joined ? `${joined[0].toUpperCase()}${joined.slice(1)}.` : head[0] === "flat" ? "No clear direction yet." : "";
+  return { tone: head[0], text: second ? `${first} ${second}` : first };
 }
