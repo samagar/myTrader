@@ -647,3 +647,5 @@ h1 { font-size: 26px; font-weight: 800; background: linear-gradient(90deg, var(-
 .news-big .ncard { grid-template-columns: 240px minmax(0, 1fr) auto; }
 .news-big .ncard-top .tickers { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
 .news-big .ncard-top { min-width: 0; }
+[aria-label="Consider for trading"] h3.h { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; }
+[aria-label="Consider for trading"] h3.h::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--border), transparent); }
