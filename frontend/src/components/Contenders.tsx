@@ -112,7 +112,6 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
   return (
     <section className="stack tight" aria-label="Consider for trading">
       <div className="toolbar">
-        <h2 className="h big">Consider for trading</h2>
         <div className="filters" role="group" aria-label="Filter ideas">
           {FILTERS.map((f) => (
             <button key={f} type="button" className="chip-button" aria-pressed={f === filter} onClick={() => setFilter(f)}>{f}</button>

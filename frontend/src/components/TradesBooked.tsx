@@ -61,7 +61,6 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
   return (
     <section className="stack tight" id="trades-booked" aria-label="Trades booked">
       <div className="toolbar">
-        <h2 className="h big">Trades booked</h2>
         <div className="filters" role="group" aria-label="Filter trades">
           {FILTERS.map((f) => (
             <button key={f} type="button" className="chip-button" aria-pressed={f === filter} onClick={() => setFilter(f)}>{f}</button>

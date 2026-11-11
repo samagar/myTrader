@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import type { LiveState, StatusView } from "../api/types";
 import { Learn } from "../pages/Learn";
+import { Booked } from "../pages/Booked";
 import { Portfolio } from "../pages/Portfolio";
 import { Settings } from "../pages/Settings";
 import { Trade } from "../pages/Trade";
 import { useTheme } from "../lib/theme";
+import { GuardBar } from "./GuardBar";
 import { MarketBar } from "./MarketBar";
 import { NewsDrawer } from "./NewsDrawer";
 import { SymbolPanel } from "./TickerSearch";
@@ -12,7 +14,8 @@ import { MoversDrawer } from "./TopMovers";
 import { WatchlistModal } from "./WatchlistModal";
 
 const TABS = [
-  { id: "trade", label: "Trade" },
+  { id: "trade", label: "Play Trade" },
+  { id: "booked", label: "Booked trades" },
   { id: "portfolio", label: "Portfolio" },
   { id: "learn", label: "Learn" },
   { id: "settings", label: "Settings" },
@@ -64,6 +67,7 @@ function Banners({ live }: { live: LiveState }) {
 
 function Page({ tab, live }: { tab: TabId; live: LiveState }) {
   if (tab === "trade") return <Trade live={live} />;
+  if (tab === "booked") return <Booked live={live} />;
   if (tab === "portfolio") return <Portfolio live={live} />;
   if (tab === "learn") return <Learn />;
   if (tab === "settings") return <Settings live={live} />;
@@ -118,6 +122,7 @@ export function AppShell({ live }: { live: LiveState }) {
           </span>
         </div>
       </header>
+      <div className="tabbar">
       <nav className="tabs" aria-label="Main">
         {TABS.map((t) => (
           <button
@@ -131,6 +136,8 @@ export function AppShell({ live }: { live: LiveState }) {
           </button>
         ))}
       </nav>
+        <GuardBar guard={live.guard} />
+      </div>
       <MarketBar />
       <Banners live={live} />
       <div className="with-drawer">

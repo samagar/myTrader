@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Guard, MorningEntry, Signal } from "../api/types";
+import type { MorningEntry, Signal } from "../api/types";
 import { live, stubFetch } from "../test-fixtures";
 import { Trade } from "./Trade";
 
@@ -25,11 +25,6 @@ const signal = (over: Partial<Signal> = {}): Signal => ({
   warnings: [], reasons: [], score: 86, checklist: [], created_at: "2026-11-09T15:00:00+00:00",
   state: "open", touched_at: null, last_price: null, resolved_at: null, exit_price: null,
   r_multiple: null, paper: true, action: null, opinion_verdict: null, opinion_text: null, ...over,
-});
-
-const guard = (over: Partial<Guard> = {}): Guard => ({
-  state: "open", reasons: [], trades_today: 2, max_trades: 5, loss_used_usd: "0", loss_limit_usd: "500",
-  streak_losses: 0, time_warning: null, ...over,
 });
 
 const symbolView = {
@@ -102,26 +97,12 @@ describe("contenders", () => {
   });
 });
 
-describe("guard", () => {
-  test("paused guard explains why no new signals appear", () => {
-    render(<Trade live={live({ guard: guard({ state: "paused", reasons: ["Daily loss limit reached"] }) })} />);
-    expect(screen.getByText("Daily loss limit reached")).toBeInTheDocument();
-    expect(screen.getByText(/No new signals/)).toBeInTheDocument();
-  });
-
-  test("shows trades against the limit", () => {
-    render(<Trade live={live({ guard: guard() })} />);
-    expect(screen.getByText("2 of 5")).toBeInTheDocument();
-  });
-});
-
 describe("page", () => {
-  test("trades booked is on the page with its filters and a jump link", () => {
+  test("the page is Play Trade and has no Consider for trading heading", () => {
     render(<Trade live={live()} />);
-    const section = screen.getByRole("region", { name: "Trades booked" });
-    expect(within(section).getByRole("button", { name: "Real" })).toBeInTheDocument();
-    expect(within(section).getByRole("button", { name: "Practice" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Trades booked ↓/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Play Trade" })).toBeInTheDocument();
+    expect(screen.queryByText("Consider for trading")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Trades booked" })).toBeNull();
   });
 
   test("the live check button sits in the header and its analysis shows below", async () => {

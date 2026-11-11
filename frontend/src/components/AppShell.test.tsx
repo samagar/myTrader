@@ -34,16 +34,16 @@ beforeEach(() => {
 });
 
 describe("AppShell", () => {
-  test("nav has Trade, Portfolio, Learn and Settings", () => {
+  test("nav has Play Trade, Booked trades, Portfolio, Learn and Settings", () => {
     render(<AppShell live={live()} />);
     const nav = screen.getByRole("navigation", { name: /main/i });
     const names = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
-    expect(names).toEqual(["Trade", "Portfolio", "Learn", "Settings"]);
+    expect(names).toEqual(["Play Trade", "Booked trades", "Portfolio", "Learn", "Settings"]);
   });
 
   test("tabs switch the page and mark the current one", () => {
     render(<AppShell live={live()} />);
-    expect(screen.getByRole("button", { name: "Trade" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Play Trade" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
@@ -65,6 +65,19 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Collapse top movements" }));
     expect(screen.queryByRole("complementary", { name: "Top movements" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open Movers" })).toBeInTheDocument();
+  });
+
+  test("the guard status sits on the tab line", () => {
+    render(<AppShell live={live({ guard: { state: "open", reasons: [], trades_today: 2, max_trades: 5, loss_used_usd: "0", loss_limit_usd: "500", streak_losses: 0, time_warning: null } })} />);
+    expect(screen.getByText("Open for signals")).toBeInTheDocument();
+    expect(screen.getByText("2 of 5")).toBeInTheDocument();
+  });
+
+  test("booked trades is its own tab", () => {
+    render(<AppShell live={live()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Booked trades" }));
+    expect(screen.getByRole("heading", { name: "Booked trades" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Trades booked" })).toBeInTheDocument();
   });
 
   test("no banner when connected and fresh", () => {
