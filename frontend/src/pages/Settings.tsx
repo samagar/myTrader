@@ -179,7 +179,7 @@ function AccountKinds() {
   const [loaded, setLoaded] = useLoad<AccountsView>("/api/accounts");
   const [error, setError] = useState<string | null>(null);
   if (loaded.state !== "ready") return null;
-  const set = async (id: string, kind: "regular" | "day" | "practice") => {
+  const set = async (id: string, kind: "regular" | "day") => {
     setError(null);
     try {
       setLoaded(await sendJson<AccountsView>("POST", "/api/accounts/kind", { id, kind }));
@@ -218,7 +218,6 @@ function AccountKinds() {
             <div className="pills" role="group" aria-label={`Type of account ${a.id}`}>
               <button type="button" className="pill-btn" aria-pressed={a.kind === "regular"} onClick={() => set(a.id, "regular")}>Regular</button>
               <button type="button" className="pill-btn" aria-pressed={a.kind === "day"} onClick={() => set(a.id, "day")}>Day trading</button>
-              <button type="button" className="pill-btn" aria-pressed={a.kind === "practice"} onClick={() => set(a.id, "practice")}>Practice</button>
             </div>
           </li>
         ))}

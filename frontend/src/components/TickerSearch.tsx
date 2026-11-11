@@ -57,13 +57,20 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
             {a && <span className="lbl">Typical move {num(a.atr_pct, 1)}% a day</span>}
           </div>
           <div className="row-gap">
-            {a?.plan && a.side !== "watch" && (
-              <PracticeButton compact symbol={symbol} side={a.side === "buy" ? "long" : "short"} style={a.style} stop={a.plan.stop} target={a.plan.target} source="search" />
-            )}
             {v && <button type="button" className="icon-btn" aria-pressed={v.watching} onClick={() => toggleWatch(v.watching)}>{v.watching ? "★ Watching" : "☆ Watch"}</button>}
             <button type="button" className="icon-btn" onClick={onClose}>Close</button>
           </div>
         </div>
+        {a?.plan && a.side !== "watch" && (
+          <div className="play-trade" role="group" aria-label="Play Trade">
+            <b className="h">Play Trade</b>
+            <a className="btn-link" href={`https://robinhood.com/stocks/${encodeURIComponent(symbol)}`} target="_blank" rel="noopener noreferrer">
+              {a.side === "buy" ? "Buy" : "Short"} on Robinhood ↗
+            </a>
+            <PracticeButton compact symbol={symbol} side={a.side === "buy" ? "long" : "short"} style={a.style} stop={a.plan.stop} target={a.plan.target} source="search" />
+            <span className="lbl">Buy opens Robinhood, where you place it yourself. Practice uses pretend money.</span>
+          </div>
+        )}
         {view === null && <p className="lbl">Loading…</p>}
         {view === "missing" && <p className="lbl">Couldn't find that ticker.</p>}
         {error && <p className="down note" role="alert">{error}</p>}

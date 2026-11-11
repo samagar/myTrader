@@ -504,3 +504,8 @@ h1, h2, h3 { letter-spacing: -0.015em; }
 .ncard { border-radius: 16px; padding: 14px 16px; gap: 8px; }
 .ncard-title { font: 600 14.5px/1.35 "Inter", var(--font-display); }
 .ncard-sub { font-size: 13px; }
+
+.play-trade { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; background: var(--raised); border: 1px solid var(--border); }
+.play-trade .practice-action { display: inline-flex; align-items: center; gap: 8px; }
+.btn-link { display: inline-block; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-weight: 600; text-decoration: none; }
+.btn-link:hover { border-color: var(--accent); }

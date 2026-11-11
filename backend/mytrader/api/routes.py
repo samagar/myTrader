@@ -352,7 +352,7 @@ async def accounts(request: Request) -> Any:
 
 class KindBody(BaseModel):
     id: str
-    kind: Literal["regular", "day", "practice"]
+    kind: Literal["regular", "day"]
 
 
 @router.post("/accounts/kind")

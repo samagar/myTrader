@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ApiError, sendJson, usePoll } from "../api/client";
-import type { AccountsView, LiveState, PaperView } from "../api/types";
+import type { LiveState, PaperView } from "../api/types";
 import { formatMoney } from "../lib/format";
 
 const FILTERS = ["All", "Real", "Practice"] as const;
@@ -18,23 +18,19 @@ interface Row {
   closeId?: number;
 }
 
-/** Section 3: every trade booked. Real ones come from Robinhood; practice ones from the account
- *  you marked Practice in Settings, or from the pretend account. */
+/** Section 3: every trade booked. Real ones are your Robinhood positions (all accounts are real);
+ *  Practice ones are the dummy account kept here, with pretend money on real prices. */
 export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: string) => void }) {
   const polled = usePoll<PaperView>("/api/paper", 10_000);
-  const accounts = usePoll<AccountsView>("/api/accounts", 60_000);
   const [local, setLocal] = useState<PaperView | null>(null);
   const [filter, setFilter] = useState<Filter>("All");
   const [error, setError] = useState<string | null>(null);
   const paper = local ?? polled;
 
-  const kindOf = new Map((accounts?.accounts ?? []).map((a) => [a.id, a.kind]));
-  const practiceAccounts = (accounts?.accounts ?? []).filter((a) => a.kind === "practice");
   const rows: Row[] = [];
   for (const p of live.portfolio?.positions ?? []) {
-    const practice = p.accounts.length > 0 && p.accounts.every((a) => kindOf.get(a) === "practice");
     rows.push({
-      key: `rh-${p.symbol}`, symbol: p.symbol, kind: practice ? "Practice" : "Real", open: true,
+      key: `rh-${p.symbol}`, symbol: p.symbol, kind: "Real", open: true,
       detail: `${Number(p.qty) < 0 ? "Short" : "Long"} · ${p.qty} shares · Robinhood ${p.accounts.join(", ")}`, pnl: p.total_pnl,
     });
   }
@@ -51,9 +47,7 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
     });
   }
   const shown = rows.filter((r) => filter === "All" || r.kind === filter);
-  const balance = practiceAccounts.length > 0
-    ? { label: "Practice account balance", value: practiceAccounts.reduce((s, a) => s + Number(a.equity), 0).toString() }
-    : paper ? { label: "Practice balance (pretend)", value: paper.equity } : null;
+  const balance = paper ? { label: "Practice balance (pretend)", value: paper.equity } : null;
 
   const close = async (id: number) => {
     setError(null);
@@ -75,9 +69,7 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
         </div>
         {balance && <span className="lbl">{balance.label} <b className="num">{formatMoney(balance.value, { cents: true })}</b></span>}
       </div>
-      {practiceAccounts.length === 0 && (
-        <p className="lbl sub">Trade by hand on Robinhood. To count a Robinhood account as Practice, mark it in Settings and its trades show here tagged Practice.</p>
-      )}
+      <p className="lbl sub">Real trades are your Robinhood positions, read from the app. Practice trades are the dummy account kept here: pretend money, real prices.</p>
       {error && <p className="note down" role="alert">{error}</p>}
       {shown.length === 0 && <p className="card lbl">No trades yet. Open an idea and press Practice, or book one on Robinhood.</p>}
       <ul className="plain stack tight">
