@@ -55,14 +55,17 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
   const path = searching ? `/api/news/search?q=${encodeURIComponent(term)}&days=${days}` : `/api/news?feeds=${feeds.join(",")}`;
   const toggle = (id: Feed) => setFeeds((cur) => (cur.includes(id) ? (cur.length > 1 ? cur.filter((f) => f !== id) : cur) : [...cur, id]));
   const items = usePoll<NewsItem[]>(path, 60_000);
-  return (
-    <aside className="drawer" aria-label="News">
-      <div className="drawer-head">
-        <h2>News</h2>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Collapse news">⟩</button>
-      </div>
+  const [big, setBig] = useState(false);
+  useEffect(() => {
+    if (!big) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setBig(false); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [big]);
+  const controls = (
+    <>
       <div className="news-search">
-        <SearchField label="Search news" placeholder="Search saved news: ticker, word…" value={text} onValue={setText} />
+        <SearchField label={big ? "Search news (large view)" : "Search news"} placeholder="Search saved news: ticker, word…" value={text} onValue={setText} />
         {searching && (
           <select aria-label="How far back" value={days} onChange={(e) => setDays(Number(e.target.value))}>
             <option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option>
@@ -80,6 +83,33 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
         {items?.length === 0 && <p className="lbl">{searching ? "Nothing saved matches." : "No recent headlines."}</p>}
         {items?.map((n) => <Card key={n.id ?? n.url} n={n} />)}
       </div>
-    </aside>
+    </>
+  );
+  return (
+    <>
+      <aside className="drawer" aria-label="News">
+        <div className="drawer-head">
+          <h2>News</h2>
+          <span className="row-gap">
+            <button type="button" className="icon-btn expand-btn" onClick={() => setBig(true)} aria-label="Expand news" title="Open large view">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
+            </button>
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Collapse news">⟩</button>
+          </span>
+        </div>
+        {!big && controls}
+      </aside>
+      {big && (
+        <div className="modal-back" role="presentation" onClick={() => setBig(false)}>
+          <section className="modal news-big" role="dialog" aria-modal="true" aria-label="News, large view" onClick={(e) => e.stopPropagation()}>
+            <div className="row top">
+              <h2>News</h2>
+              <button type="button" className="icon-btn" onClick={() => setBig(false)} aria-label="Close large view">Close ✕</button>
+            </div>
+            {controls}
+          </section>
+        </div>
+      )}
+    </>
   );
 }
