@@ -9,7 +9,6 @@ body {
   font-family: var(--font-text);
   font-size: 15px;
   line-height: 1.5;
-  font-variant-numeric: tabular-nums;
   overflow-x: hidden;
 }
 h1, h2, h3 { font-family: var(--font-display); font-weight: 600; margin: 0; }
@@ -680,3 +679,25 @@ h1 { font-size: 26px; font-weight: 800; background: linear-gradient(90deg, var(-
 .news-big .ncard { align-items: stretch; justify-content: flex-start; text-align: left; }
 .news-big .ncard-title, .news-big .ncard-sub { text-align: left; }
 .news-big .ncard-foot { align-items: center; }
+
+/* modern pass: neutral surfaces, smoother type, floating drawers */
+body { font-optical-sizing: auto; font-synthesis: none; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; letter-spacing: -0.006em; font-variant-numeric: normal; background: radial-gradient(900px 420px at 0% -10%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%), var(--ground); background-attachment: fixed; }
+.num, .today-strip b, .mover span, td, .trade-row b { font-variant-numeric: tabular-nums; }
+h1, h2, h3 { font-weight: 650; letter-spacing: -0.02em; }
+h1 { font-weight: 700; background: none; color: var(--text); -webkit-background-clip: border-box; background-clip: border-box; }
+.brand { font-weight: 700; letter-spacing: -0.02em; }
+.drawer { border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 22px; background: color-mix(in srgb, var(--card) 82%, transparent); backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 18px 48px -12px rgba(0,0,0,.22); padding: 18px 16px; }
+.drawer-head { background: none; position: static; margin: 0 0 4px; padding: 0 2px 6px; }
+.drawer-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.drawer .sub { font-size: 12.5px; line-height: 1.45; }
+.drawer-strip { border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 22px; background: color-mix(in srgb, var(--card) 82%, transparent); backdrop-filter: blur(16px); box-shadow: 0 12px 32px -14px rgba(0,0,0,.2); font-weight: 600; letter-spacing: .12em; }
+.drawer-strip:hover { color: var(--accent); background: var(--card); }
+.ncard { border: 1px solid transparent; border-left-width: 3px; border-radius: 14px; background: color-mix(in srgb, var(--raised) 60%, transparent); }
+.ncard:hover { background: var(--raised); box-shadow: none; transform: none; }
+.drawer.movers .mover { border-radius: 10px; }
+.drawer.movers .mover:nth-child(odd) { background: transparent; }
+.drawer.movers .mover:hover { background: var(--raised); }
+.today-strip .tile, .card { border-radius: 16px; background-image: none; background-color: var(--card); }
+.tabbar, .market-bar { backdrop-filter: blur(14px); }
+.btn-primary, .actions button.primary, button.primary, .add-watch button, .chat-fab, .pill-tab[aria-selected="true"], .bubble.user, .chip-button[aria-pressed="true"] { background-image: linear-gradient(135deg, #6f5cff, #a06bff); }
+.now-tag { background: linear-gradient(135deg, #6f5cff, #a06bff); }
