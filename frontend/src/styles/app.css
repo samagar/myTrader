@@ -649,3 +649,17 @@ h1 { font-size: 26px; font-weight: 800; background: linear-gradient(90deg, var(-
 .news-big .ncard-top { min-width: 0; }
 [aria-label="Consider for trading"] h3.h { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; }
 [aria-label="Consider for trading"] h3.h::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--border), transparent); }
+
+/* news large view v3: headline first on the left, small tags on the right, easier to read */
+.news-big .ncards { gap: 6px; }
+.news-big .ncard { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "title top foot" "sub top foot"; column-gap: 20px; padding: 12px 18px; background: color-mix(in srgb, var(--raised) 70%, var(--card)); border: 1px solid var(--border); border-left-width: 3px; }
+.news-big .ncard:hover { background: var(--raised); }
+.news-big .ncard-title { font-size: 17px; font-weight: 650; color: var(--text); letter-spacing: -0.01em; }
+.news-big .ncard-sub { font-size: 14.5px; color: color-mix(in srgb, var(--text) 68%, var(--muted)); }
+.news-big .ncard-top { flex-direction: column-reverse; align-items: flex-end; gap: 3px; min-width: 150px; text-align: right; }
+.news-big .ncard-top .tickers { justify-content: flex-end; }
+.news-big .ncard-top .cat-tag, .news-big .ncard-top .tickers b, .news-big .ncard-foot .lean { font-size: 10.5px; padding: 1px 7px; line-height: 1.6; }
+.news-big .ncard-top .lbl { font-size: 12px; }
+.news-big .ncard-foot { flex-direction: row-reverse; }
+.news-big .ncard-foot .chips { gap: 4px; }
+@media (max-width: 800px) { .news-big .ncard { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "sub" "top" "foot"; } .news-big .ncard-top { align-items: flex-start; text-align: left; } }
