@@ -102,7 +102,6 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
   view: MorningView | null; signals: Signal[] | null; marketOpen: boolean; onOpen: (s: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("All");
-  const [shown, setShown] = useState(16);
   const base = useMemo(() => buildIdeas(view, signals), [view, signals]);
   const topSymbols = useMemo(() => base.filter((i) => i.side !== "watch").slice(0, TOP).map((i) => i.symbol), [base]);
   const passed = useLiveTags(topSymbols, marketOpen);
@@ -113,7 +112,7 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
   }, [view]);
   const list = ideas.filter((i) => matches(i, filter));
   const top = list.slice(0, TOP);
-  const rest = list.slice(TOP, TOP + shown);
+  const rest = list.slice(TOP);
 
   return (
     <section className="stack tight" aria-label="Consider for trading">
@@ -147,9 +146,6 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
         <div className="stack tight">
           <h3 className="h">The rest</h3>
           <ul className="plain idea-grid" aria-label="Other ideas">{rest.map((i) => <Pill key={i.symbol} i={i} top={false} onOpen={onOpen} />)}</ul>
-          {list.length > TOP + shown && (
-            <button type="button" className="icon-btn more-ideas" onClick={() => setShown((n) => n + 16)}>More ideas ({list.length - TOP - shown} left)</button>
-          )}
         </div>
       )}
     </section>
