@@ -590,3 +590,13 @@ h1, h2, h3 { letter-spacing: -0.015em; }
 .cat-tag[data-cat="world"] { color: #4f7dd9; } .cat-tag[data-cat="us"] { color: #8a63d2; } .cat-tag[data-cat="financial"] { color: var(--up); } .cat-tag[data-cat="mine"] { color: #f08a24; }
 .mover { border-radius: 10px; }
 .drawer.movers .mover:nth-child(odd) { background: color-mix(in srgb, var(--raised) 55%, transparent); }
+
+/* booked trades: filters in one row, calendar in the title row */
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.filter-bar .fpick { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+.filter-bar select, .drop-btn { min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.drop-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; min-width: 190px; padding: 6px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); box-shadow: 0 8px 24px rgba(0,0,0,.28); }
+.drop-pop .opt { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 13.5px; }
+.drop-pop .opt:hover { background: var(--card); }
+.toolbar .cal-toggle { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--accent); cursor: pointer; }
+.toolbar .cal-toggle:hover { border-color: var(--accent); }

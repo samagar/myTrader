@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, getJson, sendJson, usePoll } from "../api/client";
 import type { AccountRow, AccountsView, CalendarDay, LiveState, PaperView } from "../api/types";
 import { formatMoney, formatPct } from "../lib/format";
@@ -31,6 +31,29 @@ function shiftMonth(month: string, by: number): string {
   const d = new Date(`${month}T12:00:00`);
   d.setMonth(d.getMonth() + by);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
+const summaryOf = (names: string[]) => (names.length === 0 ? "None" : names.length <= 2 ? names.join(", ") : `${names.length} selected`);
+
+/** A compact multi-select: a button showing the choice, opening a small list of checkboxes. */
+function Dropdown({ label, summary, children }: { label: string; summary: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div className="fpick dropdown" ref={ref}>
+      <span className="lbl">{label}</span>
+      <button type="button" className="drop-btn" aria-haspopup="true" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}>{summary} <span aria-hidden="true">▾</span></button>
+      {open && <div className="drop-pop" role="group" aria-label={`${label} options`}>{children}</div>}
+    </div>
+  );
 }
 
 /** Trades you have booked. Real ones are your Robinhood positions; Practice ones are the dummy
@@ -158,6 +181,14 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
 
   return (
     <section className="stack tight" id="trades-booked" aria-label="Trades booked">
+      <div className="toolbar">
+        <h1>Booked trades</h1>
+        <button type="button" className="cal-toggle" aria-haspopup="dialog" aria-label="Calendar of days" title="Calendar of days" onClick={() => setCalOpen(true)}>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" /><path d="M8 15l2.5 2.2L16 13" />
+          </svg>
+        </button>
+      </div>
       <div className="today-strip" aria-label="Today">
         <div className="tile">
           <span className="lbl">Day trading today</span>
@@ -181,28 +212,24 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
         </div>
       </div>
 
-      <div className="filter-block">
-        <div className="filters" role="group" aria-label="Accounts to include">
-          <span className="lbl">Accounts</span>
+      <div className="filter-bar" aria-label="Filters">
+        <Dropdown label="Accounts" summary={summaryOf([...list.filter((a) => chosen.has(a.id)).map(accountName), ...(withPractice ? ["Practice"] : [])])}>
           {list.map((a) => (
-            <button key={a.id} type="button" className="chip-button" aria-pressed={chosen.has(a.id)} onClick={() => toggle(a.id)}
-              title={a.kind === "day" ? "Day trading account" : "Regular account"}>
-              {accountName(a)}{a.kind === "day" ? " · Day" : ""}
-            </button>
+            <label key={a.id} className="opt"><input type="checkbox" checked={chosen.has(a.id)} onChange={() => toggle(a.id)} />{accountName(a)}{a.kind === "day" ? " · Day" : ""}</label>
           ))}
-          <button type="button" className="chip-button" aria-pressed={withPractice} onClick={() => toggle(PRACTICE)}>Practice</button>
-        </div>
-        <div className="filters">
-          <span className="group" role="group" aria-label="Period">
-            <span className="lbl">Period</span>
-            {PERIODS.map((p) => <button key={p} type="button" className="chip-button" aria-pressed={p === period} onClick={() => setPeriod(p)}>{p}</button>)}
-          </span>
-          <span className="group" role="group" aria-label="State">
-            <span className="lbl">State</span>
-            {STATES.map((s) => <button key={s} type="button" className="chip-button" aria-pressed={states.has(s)} onClick={() => toggleState(s)}>{s}</button>)}
-          </span>
-          <button type="button" className="icon-btn cal-toggle" aria-haspopup="dialog" aria-label="Calendar of days" onClick={() => setCalOpen(true)}>📅 Calendar</button>
-        </div>
+          <label className="opt"><input type="checkbox" checked={withPractice} onChange={() => toggle(PRACTICE)} />Practice</label>
+        </Dropdown>
+        <label className="fpick">
+          <span className="lbl">Period</span>
+          <select value={period} onChange={(e) => setPeriod(e.target.value as Period)} aria-label="Period">
+            {PERIODS.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        </label>
+        <Dropdown label="State" summary={summaryOf(STATES.filter((s) => states.has(s)))}>
+          {STATES.map((s) => (
+            <label key={s} className="opt"><input type="checkbox" checked={states.has(s)} onChange={() => toggleState(s)} />{s}</label>
+          ))}
+        </Dropdown>
       </div>
 
       {calOpen && (

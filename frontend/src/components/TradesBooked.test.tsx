@@ -46,24 +46,26 @@ test("defaults to the day trading account and practice, open trades, by name", a
 test("other accounts can be switched on", async () => {
   setup();
   await screen.findByText("AAPL");
-  fireEvent.click(screen.getByRole("button", { name: "Roth IRA" }));
+  fireEvent.click(screen.getByRole("button", { name: "Accounts" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Roth IRA" }));
   expect(screen.getByText("MSFT")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Day desk/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Day desk/ }));
   expect(screen.queryByText("NVDA")).toBeNull();
 });
 
 test("open and closed can be shown together or alone; closed defaults to today", async () => {
   setup();
   await screen.findByText("AAPL");
-  fireEvent.click(screen.getByRole("button", { name: "Closed" }));
+  fireEvent.click(screen.getByRole("button", { name: "State" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Closed" }));
   expect(screen.getByText("AAPL")).toBeInTheDocument(); // open still on
   expect(screen.getByText("TSLA")).toBeInTheDocument();
   expect(screen.queryByText("AMD")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Open" }));
   expect(screen.queryByText("AAPL")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Closed" })); // the last one stays on
+  fireEvent.click(screen.getByRole("checkbox", { name: "Closed" })); // the last one stays on
   expect(screen.getByText("TSLA")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Period" }), { target: { value: "All" } });
   expect(screen.getByText("AMD")).toBeInTheDocument();
 });
 
