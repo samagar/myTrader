@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, request, sendJson } from "../api/client";
 import type { SearchHit, SymbolView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
+import { SizeIdea } from "./SizeIdea";
 import { LiveCheckButton, LiveCheckResult, PlanTiles, useLiveCheck } from "./LiveCheck";
 import { PracticeButton } from "./PracticeButton";
 
@@ -92,6 +93,7 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
               </span>
             </div>
             {a?.plan && a.side !== "watch" && <PlanTiles plan={a.plan} side={a.side} />}
+            {a?.plan && a.side !== "watch" && <SizeIdea plan={a.plan} side={a.side} />}
             <details className="fold">
               <summary>Technicals</summary>
               <div className="plan compact">

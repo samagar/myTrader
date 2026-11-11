@@ -40,7 +40,7 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
   const accounts = usePoll<AccountsView>("/api/accounts", 60_000);
   const [local, setLocal] = useState<PaperView | null>(null);
   const [period, setPeriod] = useState<Period>("Today");
-  const [state, setState] = useState<State>("Open");
+  const [states, setStates] = useState<Set<State>>(new Set<State>(["Open"]));
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [calOpen, setCalOpen] = useState(false);
   const [month, setMonth] = useState(() => monthOf(nyDay(new Date())));
@@ -62,26 +62,40 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
   const withPractice = chosen.has(PRACTICE);
   const today = nyDay(new Date());
 
+  const showOpen = states.has("Open");
+  const showClosed = states.has("Closed");
+  const toggleState = (s: State) => {
+    const next = new Set(states);
+    if (next.has(s)) next.delete(s);
+    else next.add(s);
+    if (next.size > 0) setStates(next); // keep at least one
+  };
+
   const rows: Row[] = [];
-  if (state === "Open") {
+  if (showOpen) {
     for (const p of live.portfolio?.positions ?? []) {
-      if (!p.accounts.some((a) => chosen.has(a))) continue;
-      rows.push({
-        key: `rh-${p.symbol}`, symbol: p.symbol, kind: "Real",
-        pnl: period === "Today" ? p.day_pnl : p.total_pnl,
-        detail: `${Number(p.qty) < 0 ? "Short" : "Long"} · ${p.qty} shares · ${p.accounts.map((a) => names.get(a) ?? `Account ${a.slice(-4)}`).join(" + ")}`,
-      });
+      // count only the accounts you picked: a stock held in two accounts shows just that share
+      const lots = p.by_account?.filter((l) => chosen.has(l.account));
+      if (lots ? lots.length === 0 : !p.accounts.some((a) => chosen.has(a))) continue;
+      const qty = lots ? lots.reduce((s, l) => s + Number(l.qty), 0) : Number(p.qty);
+      const field = period === "Today" ? "day_pnl" : "total_pnl";
+      const pnl = lots
+        ? (lots.some((l) => l[field] === null) ? null : lots.reduce((s, l) => s + Number(l[field]), 0).toFixed(2))
+        : p[field];
+      const where = (lots ? lots.map((l) => l.account) : p.accounts).map((a) => names.get(a) ?? `Account ${a.slice(-4)}`).join(" + ");
+      rows.push({ key: `rh-${p.symbol}`, symbol: p.symbol, kind: "Real", pnl, detail: `${qty < 0 ? "Short" : "Long"} · ${Number(qty.toFixed(6))} shares · ${where}` });
     }
   }
   if (withPractice) {
-    if (state === "Open") {
+    if (showOpen) {
       for (const t of paper?.open ?? []) {
         rows.push({
           key: `pp-${t.id}`, symbol: t.symbol, kind: "Practice", closeId: t.id, pnl: t.pnl,
           detail: `${t.side === "long" ? "Long" : "Short"} · ${t.qty} shares · in $${Number(t.entry).toFixed(2)} · stop $${Number(t.stop).toFixed(2)} · target $${Number(t.target).toFixed(2)} · practice`,
         });
       }
-    } else {
+    }
+    if (showClosed) {
       for (const t of paper?.closed ?? []) {
         if (period === "Today" && (!t.closed_at || nyDay(t.closed_at) !== today)) continue;
         rows.push({
@@ -178,31 +192,38 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
           ))}
           <button type="button" className="chip-button" aria-pressed={withPractice} onClick={() => toggle(PRACTICE)}>Practice</button>
         </div>
-        <div className="filters" role="group" aria-label="Period">
-          <span className="lbl">Period</span>
-          {PERIODS.map((p) => <button key={p} type="button" className="chip-button" aria-pressed={p === period} onClick={() => setPeriod(p)}>{p}</button>)}
-        </div>
-        <div className="filters" role="group" aria-label="State">
-          <span className="lbl">State</span>
-          {STATES.map((s) => <button key={s} type="button" className="chip-button" aria-pressed={s === state} onClick={() => setState(s)}>{s}</button>)}
-          <button type="button" className="icon-btn cal-toggle" aria-expanded={calOpen} aria-label="Calendar of days" onClick={() => setCalOpen((o) => !o)}>📅 Calendar</button>
+        <div className="filters">
+          <span className="group" role="group" aria-label="Period">
+            <span className="lbl">Period</span>
+            {PERIODS.map((p) => <button key={p} type="button" className="chip-button" aria-pressed={p === period} onClick={() => setPeriod(p)}>{p}</button>)}
+          </span>
+          <span className="group" role="group" aria-label="State">
+            <span className="lbl">State</span>
+            {STATES.map((s) => <button key={s} type="button" className="chip-button" aria-pressed={states.has(s)} onClick={() => toggleState(s)}>{s}</button>)}
+          </span>
+          <button type="button" className="icon-btn cal-toggle" aria-haspopup="dialog" aria-label="Calendar of days" onClick={() => setCalOpen(true)}>📅 Calendar</button>
         </div>
       </div>
 
       {calOpen && (
-        <div className="stack tight">
-          <div className="row">
-            <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))}>‹</button>
-            <span className="lbl">Days at +2% or more show in strong green</span>
-            <button type="button" className="icon-btn" aria-label="Next month" onClick={() => setMonth((m) => shiftMonth(m, 1))}>›</button>
-          </div>
-          <DayCalendar view={cal ?? { month, calendar: [], month_gain: null, month_gain_pct: null }} title="Selected accounts" />
+        <div className="modal-back" role="presentation" onClick={() => setCalOpen(false)}>
+          <section className="modal" role="dialog" aria-modal="true" aria-label="Calendar" onClick={(e) => e.stopPropagation()}>
+            <div className="row top">
+              <div className="row-gap">
+                <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))}>‹</button>
+                <button type="button" className="icon-btn" aria-label="Next month" onClick={() => setMonth((m) => shiftMonth(m, 1))}>›</button>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setCalOpen(false)}>Close</button>
+            </div>
+            <DayCalendar view={cal ?? { month, calendar: [], month_gain: null, month_gain_pct: null }} title="Selected accounts" />
+            <p className="lbl note">Days at +2% or more show in strong green. Includes the accounts you picked, and practice if it is on.</p>
+          </section>
         </div>
       )}
 
       {error && <p className="note down" role="alert">{error}</p>}
-      {period === "Today" && state === "Open" && <p className="lbl sub">Real rows show today's change. Switch Period to All for the total since you bought.</p>}
-      {state === "Closed" && realIds.length > 0 && <p className="lbl sub">Robinhood closed trades aren't itemised here. Their realized total is in the strip above and the calendar.</p>}
+      {period === "Today" && showOpen && <p className="lbl sub">Real rows show today's change. Switch Period to All for the total since you bought.</p>}
+      {showClosed && realIds.length > 0 && <p className="lbl sub">Robinhood closed trades aren't itemised here. Their realized total is in the strip above and the calendar.</p>}
       {rows.length === 0 && <p className="card lbl">Nothing matches these filters.</p>}
       <ul className="plain stack tight">
         {rows.map((r) => (

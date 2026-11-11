@@ -1,0 +1,41 @@
+import asyncio
+from datetime import datetime, timezone
+
+from mytrader.engine.general_news import GeneralNews, parse
+
+NOW = datetime(2026, 11, 10, 18, 0, tzinfo=timezone.utc)
+RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>Port strike widens</title><link>https://example.com/a</link><pubDate>Tue, 10 Nov 2026 16:00:00 GMT</pubDate><description>&lt;p&gt;Dockworkers walk out.&lt;/p&gt;</description></item>
+<item><title>Old story</title><link>https://example.com/old</link><pubDate>Sat, 01 Nov 2026 16:00:00 GMT</pubDate></item>
+<item><title>No https</title><link>http://example.com/x</link><pubDate>Tue, 10 Nov 2026 16:00:00 GMT</pubDate></item>
+</channel></rss>"""
+
+
+def test_parse_keeps_recent_https_items_and_cleans_the_summary():
+    rows = parse(RSS, "NPR", NOW)
+    assert [h.title for h in rows] == ["Port strike widens"]
+    assert rows[0].symbols == [] and rows[0].source == "NPR" and rows[0].summary == "Dockworkers walk out."
+
+
+def test_entities_are_refused():
+    import pytest
+
+    with pytest.raises(ValueError):
+        parse('<!DOCTYPE x [<!ENTITY a "b">]><rss><channel/></rss>', "X", NOW)
+
+
+def test_get_merges_feeds_caches_and_survives_a_failed_feed():
+    calls = []
+
+    async def fetch(url: str) -> str:
+        calls.append(url)
+        if "bbci" in url:
+            raise RuntimeError("down")
+        return RSS
+
+    feed = GeneralNews(lambda: NOW, fetch)
+    rows = asyncio.run(feed.get("world"))
+    assert [h.title for h in rows] == ["Port strike widens"]
+    asyncio.run(feed.get("world"))
+    assert len(calls) == 2  # second read came from the cache
+    assert asyncio.run(feed.get("sports")) == []

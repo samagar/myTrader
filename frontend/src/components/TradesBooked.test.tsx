@@ -52,15 +52,31 @@ test("other accounts can be switched on", async () => {
   expect(screen.queryByText("NVDA")).toBeNull();
 });
 
-test("closed trades default to today, and All brings back older ones", async () => {
+test("open and closed can be shown together or alone; closed defaults to today", async () => {
   setup();
   await screen.findByText("AAPL");
   fireEvent.click(screen.getByRole("button", { name: "Closed" }));
+  expect(screen.getByText("AAPL")).toBeInTheDocument(); // open still on
   expect(screen.getByText("TSLA")).toBeInTheDocument();
   expect(screen.queryByText("AMD")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
   expect(screen.queryByText("AAPL")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Closed" })); // the last one stays on
+  expect(screen.getByText("TSLA")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "All" }));
   expect(screen.getByText("AMD")).toBeInTheDocument();
+});
+
+test("a stock held in two accounts shows only the share in the accounts you picked", async () => {
+  const split = { ...pos("MULTI", "••••7733"), qty: "30", total_pnl: "90", day_pnl: "9", accounts: ["••••2861", "••••7733"],
+    by_account: [{ account: "••••2861", qty: "20", market_value: "2000", day_pnl: "6", total_pnl: "60" }, { account: "••••7733", qty: "10", market_value: "1000", day_pnl: "3", total_pnl: "30" }] };
+  vi.stubGlobal("fetch", stubFetch({ "/api/paper": paper, "/api/accounts": accounts }).fn);
+  render(<TradesBooked live={{ portfolio: portfolio({ positions: [split] }) } as unknown as LiveState} onOpen={() => {}} />);
+  const row = (await screen.findByText("MULTI")).closest("li") as HTMLElement;
+  expect(row).toHaveTextContent("10 shares");
+  expect(row).toHaveTextContent("Day desk");
+  expect(row).not.toHaveTextContent("Roth IRA");
+  expect(row).toHaveTextContent("+$3.00"); // today's change on that 10 shares only
 });
 
 test("today's day trading money and percent are shown", async () => {
@@ -77,6 +93,7 @@ test("the calendar opens on the icon and marks days at 2% or more (practice base
   const { calls } = setup({ "/api/accounts/calendar": { month, calendar: [{ day, pnl: "900.00", pct: "9.00", base: "10000" }], month_gain: "900.00" } });
   await screen.findByText("AAPL");
   fireEvent.click(screen.getByRole("button", { name: "Calendar of days" }));
+  expect(await screen.findByRole("dialog", { name: "Calendar" })).toBeInTheDocument();
   const cell = await screen.findByLabelText(new RegExp(`^${day}`));
   expect(cell).toHaveAttribute("data-kind", "great");
   expect(calls.some((c) => c.url.includes("/api/accounts/calendar?ids="))).toBe(true);

@@ -15,7 +15,11 @@ def mask_account(account: str) -> str:
 
 
 def _field(name: str, value: Any) -> Any:
-    return [mask_account(a) for a in value] if name == "accounts" else to_json(value)
+    if name == "accounts":
+        return [mask_account(a) for a in value]
+    if name == "account" and isinstance(value, str):
+        return mask_account(value)
+    return to_json(value)
 
 
 def to_json(value: Any) -> Any:

@@ -10,11 +10,23 @@ function ago(iso: string): string {
   return `${Math.round(m / 1440)}d`;
 }
 
+const FEEDS = [
+  { id: "world", label: "World" },
+  { id: "us", label: "US" },
+  { id: "financial", label: "Financial" },
+  { id: "mine", label: "My stocks" },
+] as const;
+type Feed = (typeof FEEDS)[number]["id"];
+const LABEL = Object.fromEntries(FEEDS.map((f) => [f.id, f.label])) as Record<Feed, string>;
+
 function Card({ n }: { n: NewsItem }) {
   return (
-    <article className="ncard">
+    <article className="ncard" data-cat={n.category}>
       <div className="ncard-top">
-        <span className="tickers">{(n.symbols ?? []).slice(0, 3).map((s) => <b key={s}>{s}</b>)}</span>
+        <span className="tickers">
+          {n.category && <span className="cat-tag" data-cat={n.category}>{LABEL[n.category]}</span>}
+          {(n.symbols ?? []).slice(0, 3).map((s) => <b key={s}>{s}</b>)}
+        </span>
         <span className="lbl">{n.source} · {ago(n.ts)}</span>
       </div>
       <h3 className="ncard-title">{n.title}</h3>
@@ -31,7 +43,7 @@ function Card({ n }: { n: NewsItem }) {
 }
 
 export function NewsDrawer({ onClose }: { onClose: () => void }) {
-  const [tab, setTab] = useState<"trending" | "watch">("trending");
+  const [feeds, setFeeds] = useState<Feed[]>(["us", "financial"]);
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
   const [days, setDays] = useState(30);
@@ -40,7 +52,8 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
     return () => clearTimeout(t);
   }, [text]);
   const searching = term.length > 0;
-  const path = searching ? `/api/news/search?q=${encodeURIComponent(term)}&days=${days}` : `/api/news?scope=${tab}`;
+  const path = searching ? `/api/news/search?q=${encodeURIComponent(term)}&days=${days}` : `/api/news?feeds=${feeds.join(",")}`;
+  const toggle = (id: Feed) => setFeeds((cur) => (cur.includes(id) ? (cur.length > 1 ? cur.filter((f) => f !== id) : cur) : [...cur, id]));
   const items = usePoll<NewsItem[]>(path, 60_000);
   return (
     <aside className="drawer" aria-label="News">
@@ -56,14 +69,12 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
           </select>
         )}
       </div>
-      <div className="pills" role="tablist" aria-label="News feed">
-        {(["trending", "watch"] as const).map((t) => (
-          <button key={t} type="button" role="tab" className="pill-tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-            {t === "trending" ? "Trending" : "My stocks"}
-          </button>
+      <div className="news-filters" role="group" aria-label="News feeds">
+        {FEEDS.map((f) => (
+          <button key={f.id} type="button" className="chip-button" data-cat={f.id} aria-pressed={feeds.includes(f.id)} onClick={() => toggle(f.id)}>{f.label}</button>
         ))}
       </div>
-      {searching ? <p className="lbl sub">Saved headlines, kept for 90 days.</p> : <p className="lbl sub">{tab === "trending" ? "What the market is reading now." : "Your watchlist, holdings and today's picks."} Tags come from the wording, not AI.</p>}
+      {searching ? <p className="lbl sub">Saved headlines, kept for 90 days.</p> : <p className="lbl sub">World and US news come from public feeds, financial from market wires. Tags come from the wording, not AI.</p>}
       <div className="ncards">
         {items === null && <p className="lbl">Loading…</p>}
         {items?.length === 0 && <p className="lbl">{searching ? "Nothing saved matches." : "No recent headlines."}</p>}

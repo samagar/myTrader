@@ -19,7 +19,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal
@@ -50,6 +50,17 @@ Basis = Literal["closing", "first_run", "approximate"]
 
 
 @dataclass(frozen=True)
+class PositionLot:
+    """One account's share of a position, so a view can count only the accounts you pick."""
+
+    account: str
+    qty: Decimal
+    market_value: Decimal | None
+    day_pnl: Decimal | None
+    total_pnl: Decimal | None
+
+
+@dataclass(frozen=True)
 class PositionView:
     symbol: str
     qty: Decimal
@@ -59,6 +70,7 @@ class PositionView:
     total_pnl: Decimal | None
     accounts: list[str]
     price_source: Literal["alpaca", "broker", "none"]
+    by_account: list[PositionLot] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -191,6 +203,10 @@ def _position_from_json(d: dict) -> PositionView:
         total_pnl=_decimal(d["total_pnl"]),
         accounts=d["accounts"],
         price_source=d["price_source"],
+        by_account=[
+            PositionLot(l["account"], Decimal(l["qty"]), _decimal(l["market_value"]), _decimal(l["day_pnl"]), _decimal(l["total_pnl"]))
+            for l in d.get("by_account", [])
+        ],
     )
 
 
@@ -316,7 +332,8 @@ def _position_view(
         if symbol not in _logged_no_price:  # this runs on every tick
             _logged_no_price.add(symbol)
             log.warning("No price for %s; leaving it out of market value", symbol)
-        return PositionView(symbol, qty, None, None, None, None, accounts, "none")
+        return PositionView(symbol, qty, None, None, None, None, accounts, "none",
+                            [PositionLot(p.account_id, p.qty, None, None, None) for p in lots])
     day_parts = [_lot_day_pnl(p, prior.get((p.account_id, symbol)), price, quote) for p in lots]
     return PositionView(
         symbol=symbol,
@@ -327,6 +344,10 @@ def _position_view(
         total_pnl=sum((p.qty * (price - p.avg_cost) for p in lots), Decimal("0")),
         accounts=accounts,
         price_source=source,
+        by_account=[
+            PositionLot(p.account_id, p.qty, p.qty * price, day, p.qty * (price - p.avg_cost))
+            for p, day in zip(lots, day_parts)
+        ],
     )
 
 

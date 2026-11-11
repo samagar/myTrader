@@ -50,6 +50,7 @@ from mytrader.engine.signals import Signal, SignalStore
 from mytrader.engine.universe import Universe, refresh_universe
 from mytrader.engine.morning import MorningService
 from mytrader.portfolio.accounts import AccountBook
+from mytrader.engine.general_news import GeneralNews
 from mytrader.engine.news import NewsFeed
 from mytrader.engine.learning import LearningLog
 from mytrader.portfolio.paper import PaperBook
@@ -145,6 +146,7 @@ class Container:
         self.watchlist = Watchlist(engine)
         self.accounts = AccountBook(engine, clock)
         self.news_store = NewsStore(engine)
+        self.general_news = GeneralNews(clock)
         self.learning = LearningLog(engine, clock)
         self.paper = PaperBook(engine, clock, lambda: self.settings.signals.risk_per_trade_pct)
         self._universe_job = universe_job(self) if universe_job else None

@@ -35,7 +35,7 @@ const symbolView = {
 const paper = { start_balance: "20000", equity: "20000", cash: "20000", realized: "0", unrealized: "0", open: [], closed: [], stats: { trades: 0, win_rate: null, expectancy_r: null } };
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", stubFetch({ "/api/morning": morning, "/api/paper": paper, "/api/accounts": { month: "2026-11-01", accounts: [], calendar: [] }, "/api/markets": [{ symbol: "SPY", name: "S&P 500", price: "500", change_pct: "0.4" }], "/api/symbol/AAA": symbolView }).fn);
+  vi.stubGlobal("fetch", stubFetch({ "/api/morning": morning, "/api/paper": paper, "/api/accounts": { month: "2026-11-01", accounts: [], calendar: [] }, "/api/markets": [{ symbol: "SPY", name: "S&P 500", price: "500", change_pct: "0.4" }], "/api/symbol/AAA": symbolView, "/api/settings": { signals: { risk_per_trade_pct: "0.5", paper_mode: true } } }).fn);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -92,6 +92,9 @@ describe("contenders", () => {
     expect(await within(modal).findByText("Technicals")).toBeInTheDocument();
     expect(within(modal).getByText("$97.00")).toBeInTheDocument();
     expect(within(modal).getByRole("button", { name: "Practice" })).toBeInTheDocument();
+    const size = await within(modal).findByRole("group", { name: "Shares to trade" });
+    expect(size).toHaveTextContent("Practice"); // 0.5% of $20,000 is $100 over a $3 stop: 33 shares
+    expect(size).toHaveTextContent("Buy about 33 shares");
     expect(within(modal).getByRole("button", { name: "Run live check" })).toBeInTheDocument();
     expect(modal.querySelector("details")?.open).toBe(false);
   });

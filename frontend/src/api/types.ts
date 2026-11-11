@@ -12,6 +12,7 @@ export interface PositionView {
   day_pnl: Money | null;
   total_pnl: Money | null;
   accounts: string[]; // masked, last four characters only
+  by_account?: { account: string; qty: string; market_value: Money | null; day_pnl: Money | null; total_pnl: Money | null }[];
   price_source: "alpaca" | "broker" | "none";
 }
 
@@ -217,7 +218,7 @@ export interface SettingsView {
     quiet_start: string | null;
     quiet_end: string | null;
   };
-  signals: { paper_mode: boolean };
+  signals: { paper_mode: boolean; risk_per_trade_pct?: string };
   ai: { monthly_budget_usd: string; warn_pct: number; pause_pct: number };
 }
 
@@ -244,6 +245,7 @@ export interface NewsItem {
   ts: string;
   catalyst: string | null;
   lean: "bullish" | "bearish" | "neutral";
+  category?: "world" | "us" | "financial" | "mine";
 }
 
 export interface IndicativePlan {

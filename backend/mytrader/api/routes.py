@@ -1,4 +1,5 @@
 """REST API. Replies go through to_json, so money is a string and unknown is null."""
+import asyncio
 from datetime import date
 from decimal import Decimal
 import re
@@ -238,13 +239,35 @@ def _headline_json(h) -> dict:
             "ts": h.ts, "catalyst": h.catalyst, "lean": h.lean, "summary": h.summary}
 
 
+NEWS_FEEDS = ("world", "us", "financial", "mine")
+
+
 @router.get("/news")
-async def news(request: Request, scope: Literal["watch", "trending"] = Query("watch")) -> Any:
-    service = _container(request).morning
-    if service is None:
-        return []
-    rows = await (service.trending() if scope == "trending" else service.headlines())
-    return to_json([_headline_json(h) for h in rows[:40]])
+async def news(request: Request, scope: Literal["watch", "trending"] | None = Query(None),
+               feeds: str = Query("", max_length=40)) -> Any:
+    """Headlines for the news drawer. `feeds` is any of world, us, financial and mine (comma
+    separated), merged newest first and tagged with the feed each came from. The older `scope`
+    still works: trending is financial, watch is mine."""
+    container = _container(request)
+    service = container.morning
+    wanted = [f for f in feeds.split(",") if f in NEWS_FEEDS] or (["financial"] if scope == "trending" else ["mine"] if scope == "watch" else ["us", "financial"])
+    wanted = list(dict.fromkeys(wanted))
+
+    async def one(name: str) -> list[tuple[str, Any]]:
+        if name == "financial":
+            rows = [*(await service.trending() if service else []), *await container.general_news.get("business")]
+        elif name == "mine":
+            rows = await service.headlines() if service else []
+        else:
+            rows = await container.general_news.get(name)
+        return [(name, h) for h in rows]
+
+    merged: dict[str, tuple[str, Any]] = {}
+    for part in await asyncio.gather(*(one(n) for n in wanted)):
+        for name, h in part:
+            merged.setdefault(h.id, (name, h))
+    ordered = sorted(merged.values(), key=lambda p: p[1].ts, reverse=True)[:60]
+    return to_json([{**_headline_json(h), "category": name} for name, h in ordered])
 
 
 @router.get("/news/search")
