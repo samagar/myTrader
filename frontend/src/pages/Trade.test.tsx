@@ -115,18 +115,33 @@ describe("guard", () => {
   });
 });
 
-describe("side panels", () => {
-  test("top movements show the live change and volume", () => {
-    render(<Trade live={live({ in_play: [{ symbol: "SMCI", change_pct: "5.2", rvol: "4.2" }] })} />);
-    const movers = screen.getByRole("complementary", { name: "Top movements" });
-    expect(within(movers).getByText("SMCI")).toBeInTheDocument();
-    expect(within(movers).getByText(/4.2× volume/)).toBeInTheDocument();
-  });
-
-  test("trades booked is on the page with its filters", () => {
+describe("page", () => {
+  test("trades booked is on the page with its filters and a jump link", () => {
     render(<Trade live={live()} />);
     const section = screen.getByRole("region", { name: "Trades booked" });
     expect(within(section).getByRole("button", { name: "Real" })).toBeInTheDocument();
     expect(within(section).getByRole("button", { name: "Practice" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Trades booked ↓/ })).toBeInTheDocument();
+  });
+
+  test("the live check button sits in the header and its analysis shows below", async () => {
+    const calls = stubFetch({ "/api/morning": morning, "/api/paper": paper, "/api/symbol/AAA": symbolView, "/api/symbol/AAA/live": { state: "closed", message: "The market is closed." } });
+    vi.stubGlobal("fetch", calls.fn);
+    render(<Trade live={live()} />);
+    const t = await top();
+    fireEvent.click(within(t).getByRole("button", { name: /AAA buy day/ }));
+    const modal = await screen.findByRole("dialog", { name: "AAA details" });
+    fireEvent.click(await within(modal).findByRole("button", { name: "Run live check" }));
+    expect(await within(modal).findByText("The market is closed.")).toBeInTheDocument();
+  });
+
+  test("Ask Sonnet is a chat icon that opens a popup", async () => {
+    render(<Trade live={live()} />);
+    const t = await top();
+    fireEvent.click(within(t).getByRole("button", { name: /AAA buy day/ }));
+    const modal = await screen.findByRole("dialog", { name: "AAA details" });
+    expect(within(modal).queryByRole("log")).toBeNull();
+    fireEvent.click(await within(modal).findByRole("button", { name: "Ask Sonnet about AAA" }));
+    expect(within(modal).getByRole("region", { name: "Ask Sonnet about AAA" })).toBeInTheDocument();
   });
 });

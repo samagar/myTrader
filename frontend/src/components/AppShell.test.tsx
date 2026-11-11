@@ -56,6 +56,17 @@ describe("AppShell", () => {
     expect(screen.getByRole("heading", { name: "Portfolio" })).toBeInTheDocument();
   });
 
+  test("movers and news are drawers that open and collapse", () => {
+    render(<AppShell live={live({ in_play: [{ symbol: "SMCI", change_pct: "5.2", rvol: "4.2" }] })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open Movers" }));
+    const movers = screen.getByRole("complementary", { name: "Top movements" });
+    expect(movers).toHaveTextContent("SMCI");
+    expect(movers).toHaveTextContent(/4.2× volume/);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse top movements" }));
+    expect(screen.queryByRole("complementary", { name: "Top movements" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open Movers" })).toBeInTheDocument();
+  });
+
   test("no banner when connected and fresh", () => {
     render(<AppShell live={live()} />);
     expect(screen.queryByRole("status", { name: /out of date/i })).toBeNull();

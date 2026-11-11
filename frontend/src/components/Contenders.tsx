@@ -83,6 +83,7 @@ function Pill({ i, top, onOpen }: { i: Idea; top: boolean; onOpen: (s: string) =
   return (
     <li>
       <button type="button" className={`idea-pill${top ? " top" : ""}`} data-side={i.side} onClick={() => onOpen(i.symbol)}
+        title={i.style === "swing" ? "Swing: hold a few days (about 2 to 5 sessions)" : "Day: in and out the same day"}
         aria-label={`${i.symbol} ${up ? "buy" : "short"} ${i.style}${i.tag ? ", Trade now" : ""}`}>
         <b>{i.symbol}</b>
         <span className={`arrow ${up ? "up" : "down"}`} aria-hidden="true">{up ? "▲" : "▼"}</span>
@@ -122,6 +123,9 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
         {view?.as_of ? `Charts through the ${view.as_of} close, plus overnight news. ` : ""}
         {view?.building ? "Updating… " : ""}
         A Trade now tag means the idea also passes the live rules right now. No tag means it did not, but it is still worth a look.
+      </p>
+      <p className="legend lbl">
+        <span className="swatch buy" /> Buy (go long) <span className="swatch short" /> Short (bet on a fall) · <b>Swing</b> = hold 2 to 5 days · <b>Day</b> = in and out the same day
       </p>
       {view === null && <p className="card lbl">Loading…</p>}
       {view && list.length === 0 && (

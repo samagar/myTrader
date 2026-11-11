@@ -26,8 +26,15 @@ export function PlanTiles({ plan, side }: { plan: IndicativePlan; side: "buy" | 
   );
 }
 
+export interface Check {
+  view: LiveCheckView | null;
+  busy: boolean;
+  error: string | null;
+  run: () => void;
+}
+
 /** Asks the live engine how a ticker stands against the day-trade rules right now. */
-export function LiveCheck({ symbol }: { symbol: string }) {
+export function useLiveCheck(symbol: string): Check {
   const [view, setView] = useState<LiveCheckView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,12 +49,20 @@ export function LiveCheck({ symbol }: { symbol: string }) {
       setBusy(false);
     }
   };
+  return { view, busy, error, run };
+}
+
+export function LiveCheckButton({ check }: { check: Check }) {
+  return <button type="button" className="icon-btn" onClick={check.run} disabled={check.busy}>{check.busy ? "Checking…" : check.view ? "Check again" : "Run live check"}</button>;
+}
+
+/** The analysis itself, shown once a check has run. */
+export function LiveCheckResult({ symbol, check }: { symbol: string; check: Check }) {
+  const { view, error } = check;
+  if (!view && !error) return null;
   return (
     <section className="live-check" aria-label={`${symbol} Trade now check`}>
-      <div className="row">
-        <h3 className="h">Trade now check</h3>
-        <button type="button" onClick={run} disabled={busy}>{busy ? "Checking…" : view ? "Check again" : "Run live check"}</button>
-      </div>
+      <h3 className="h">Trade now check</h3>
       {error && <p className="down note" role="alert">{error}</p>}
       {view && view.state !== "ok" && <p className="lbl">{view.message}</p>}
       {view && view.state === "ok" && (
@@ -74,5 +89,16 @@ export function LiveCheck({ symbol }: { symbol: string }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** Button and analysis together, for places that show them as one block. */
+export function LiveCheck({ symbol }: { symbol: string }) {
+  const check = useLiveCheck(symbol);
+  return (
+    <div className="stack tight">
+      <div className="row"><h3 className="h">Trade now check</h3><LiveCheckButton check={check} /></div>
+      <LiveCheckResult symbol={symbol} check={check} />
+    </div>
   );
 }

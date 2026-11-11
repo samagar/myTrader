@@ -8,6 +8,7 @@ import { useTheme } from "../lib/theme";
 import { MarketBar } from "./MarketBar";
 import { NewsDrawer } from "./NewsDrawer";
 import { SymbolPanel } from "./TickerSearch";
+import { MoversDrawer } from "./TopMovers";
 import { WatchlistModal } from "./WatchlistModal";
 
 const TABS = [
@@ -69,10 +70,16 @@ function Page({ tab, live }: { tab: TabId; live: LiveState }) {
   return <Trade live={live} />;
 }
 
+/** A collapsed drawer: a thin strip that expands on click. */
+function Strip({ label, onOpen }: { label: string; onOpen: () => void }) {
+  return <button type="button" className="drawer-strip" onClick={onOpen} aria-label={`Open ${label}`}><span>{label}</span></button>;
+}
+
 export function AppShell({ live }: { live: LiveState }) {
   const [tab, setTab] = useState<TabId>(tabFromHash);
   const [theme, toggleTheme] = useTheme();
   const [news, setNews] = useState(() => window.innerWidth >= 1200);
+  const [movers, setMovers] = useState(() => window.innerWidth >= 1500);
   const [watch, setWatch] = useState(false);
   const [symbol, setSymbol] = useState<string | null>(null);
 
@@ -86,6 +93,11 @@ export function AppShell({ live }: { live: LiveState }) {
     window.location.hash = id;
     setTab(id);
   };
+  const toggle = (which: "news" | "movers") => {
+    const narrow = window.innerWidth < 1200; // drawers overlay the page here, so keep one open at a time
+    if (which === "news") { setNews((n) => !n); if (narrow) setMovers(false); }
+    else { setMovers((m) => !m); if (narrow) setNews(false); }
+  };
   const pill = sourcePill(live.connected, live.status);
 
   return (
@@ -94,7 +106,8 @@ export function AppShell({ live }: { live: LiveState }) {
         <span className="brand">myTrader</span>
         <div className="topbar-right">
           {live.status?.demo && <span className="pill demo">Demo data</span>}
-          <button type="button" className="icon-btn" aria-pressed={news} onClick={() => setNews((n) => !n)}>News</button>
+          <button type="button" className="icon-btn" aria-pressed={movers} onClick={() => toggle("movers")}>Movers</button>
+          <button type="button" className="icon-btn" aria-pressed={news} onClick={() => toggle("news")}>News</button>
           <button type="button" className="icon-btn" onClick={() => setWatch(true)}>Watchlist</button>
           <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
             {theme === "dark" ? "Light" : "Dark"}
@@ -122,7 +135,8 @@ export function AppShell({ live }: { live: LiveState }) {
       <Banners live={live} />
       <div className="with-drawer">
         <div className="main-col"><Page tab={tab} live={live} /></div>
-        {news && <NewsDrawer onClose={() => setNews(false)} />}
+        {movers ? <MoversDrawer inPlay={live.in_play} onOpen={setSymbol} onClose={() => setMovers(false)} /> : <Strip label="Movers" onOpen={() => toggle("movers")} />}
+        {news ? <NewsDrawer onClose={() => setNews(false)} /> : <Strip label="News" onOpen={() => toggle("news")} />}
       </div>
       {watch && <WatchlistModal onClose={() => setWatch(false)} onOpen={setSymbol} />}
       {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}

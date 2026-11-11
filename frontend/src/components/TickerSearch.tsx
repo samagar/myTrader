@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, request, sendJson } from "../api/client";
 import type { SearchHit, SymbolView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
-import { LiveCheck, PlanTiles } from "./LiveCheck";
+import { LiveCheckButton, LiveCheckResult, PlanTiles, useLiveCheck } from "./LiveCheck";
 import { PracticeButton } from "./PracticeButton";
 
 function compact(n: number | null): string {
@@ -19,6 +19,8 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
   const [view, setView] = useState<SymbolView | "missing" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLElement>(null);
+  const check = useLiveCheck(symbol);
+  const [chat, setChat] = useState(false);
   useEffect(() => {
     let live = true;
     setView(null);
@@ -61,10 +63,12 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
             {a && <span className="lbl">Typical move {num(a.atr_pct, 1)}% a day</span>}
           </div>
           <div className="row-gap">
+            {v && <LiveCheckButton check={check} />}
             {v && <button type="button" className="icon-btn" aria-pressed={v.watching} onClick={() => toggleWatch(v.watching)}>{v.watching ? "★ Watching" : "☆ Watch"}</button>}
             <button type="button" className="icon-btn" onClick={onClose}>Close</button>
           </div>
         </div>
+        <LiveCheckResult symbol={symbol} check={check} />
         {a?.plan && a.side !== "watch" && (
           <div className="play-trade" role="group" aria-label="Play Trade">
             <b className="h">Play Trade</b>
@@ -88,7 +92,6 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
               </span>
             </div>
             {a?.plan && a.side !== "watch" && <PlanTiles plan={a.plan} side={a.side} />}
-            <LiveCheck symbol={symbol} />
             <details className="fold">
               <summary>Technicals</summary>
               <div className="plan compact">
@@ -117,7 +120,12 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
                 <div key={n.url} className="news-item"><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><span className="meta"><span className={`lean ${n.lean}`}>{n.lean}</span><span>{n.source}</span></span></div>
               ))}
             </div>
-            <AskSonnet symbol={symbol} />
+          </div>
+        )}
+        {v && (
+          <div className="chat-dock">
+            {chat && <div className="chat-pop"><AskSonnet symbol={symbol} /></div>}
+            <button type="button" className="chat-fab" aria-expanded={chat} aria-label={chat ? "Close chat" : `Ask Sonnet about ${symbol}`} onClick={() => setChat((c) => !c)}>{chat ? "✕" : "💬"}</button>
           </div>
         )}
       </section>

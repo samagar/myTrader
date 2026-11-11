@@ -46,7 +46,7 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
     <aside className="drawer" aria-label="News">
       <div className="drawer-head">
         <h2>News</h2>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close news">✕</button>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Collapse news">⟩</button>
       </div>
       <div className="news-search">
         <SearchField label="Search news" placeholder="Search saved news: ticker, word…" value={text} onValue={setText} />
