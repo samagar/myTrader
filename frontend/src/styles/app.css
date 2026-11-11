@@ -822,5 +822,5 @@ body { background: var(--ground); }
 
 .legend { display: flex; flex-wrap: wrap; gap: 8px 36px; }
 .legend-group { display: inline-flex; align-items: center; gap: 16px; }
-.legend-group > b:first-child { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
 .legend-group > span { display: inline-flex; align-items: center; gap: 7px; }
