@@ -1,6 +1,6 @@
 import { AskSonnet } from "./AskSonnet";
 import { SearchField } from "./SearchField";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, request, sendJson } from "../api/client";
 import type { SearchHit, SymbolView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
@@ -18,6 +18,7 @@ const num = (v: string | null, d = 2) => (v === null ? "—" : Number(v).toFixed
 export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onClose: () => void; onChange: () => void }) {
   const [view, setView] = useState<SymbolView | "missing" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const box = useRef<HTMLElement>(null);
   useEffect(() => {
     let live = true;
     setView(null);
@@ -43,13 +44,16 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
   };
 
   const v = view && view !== "missing" ? view : null;
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [v === null]);
   const a = v?.analysis ?? null;
   const t = v?.technicals ?? null;
   const oneLiner = v ? (v.info.summary.split(/(?<=[.!?])\s/)[0] ?? "").trim() : "";
-  const about = [v?.info.sector, v?.info.market_cap != null ? `${compact(v.info.market_cap)} market cap` : null].filter(Boolean).join(" · ");
+  const about = [v?.info.sector, v?.info.market_cap != null && v.info.market_cap >= 1e6 ? `${compact(v.info.market_cap)} market cap` : null].filter(Boolean).join(" · ");
   return (
     <div className="modal-back" role="presentation" onClick={onClose}>
-      <section className="modal" role="dialog" aria-modal="true" aria-label={`${symbol} details`} onClick={(e) => e.stopPropagation()}>
+      <section ref={box} className="modal" role="dialog" aria-modal="true" aria-label={`${symbol} details`} onClick={(e) => e.stopPropagation()}>
         <div className="row top">
           <div className="modal-title">
             <h2 className="signal-title">{symbol}</h2>
@@ -104,7 +108,7 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
             </details>
             <div className="about stack tight">
               <h3 className="h">About</h3>
-              <p className="clamp1"><b>{v.info.name}</b>{oneLiner ? ` · ${oneLiner}` : ""}</p>
+              <p className="clamp1">{oneLiner.startsWith(v.info.name) ? oneLiner : <><b>{v.info.name}</b>{oneLiner ? ` · ${oneLiner}` : ""}</>}</p>
               {about && <p className="lbl">{about}</p>}
               {a && a.why.length > 0 && <p className="clamp2"><b>Why it's on the list:</b> {a.why.slice(0, 2).join(" · ")}</p>}
               {a && a.against.length > 0 && <p className="clamp2 warn"><b>Against:</b> {a.against.slice(0, 1).join(" · ")}</p>}

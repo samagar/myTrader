@@ -14,6 +14,7 @@ export function AskSonnet({ symbol, signalId }: { symbol: string; signalId?: num
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (turns.length === 0 && !busy) return; // not on first render: it would scroll the page to here
     end.current?.scrollIntoView?.({ block: "nearest" });
   }, [turns, busy]);
 
