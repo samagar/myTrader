@@ -1,12 +1,19 @@
-import { useState } from "react";
-import { ApiError, sendJson, usePoll } from "../api/client";
-import type { LiveState, PaperView } from "../api/types";
-import { formatMoney } from "../lib/format";
+import { useEffect, useMemo, useState } from "react";
+import { ApiError, getJson, sendJson, usePoll } from "../api/client";
+import type { AccountRow, AccountsView, CalendarDay, LiveState, PaperView } from "../api/types";
+import { formatMoney, formatPct } from "../lib/format";
+import { DayCalendar } from "./DayCalendar";
 
-const FILTERS = ["All", "Real", "Practice"] as const;
-type Filter = (typeof FILTERS)[number];
+const PRACTICE = "practice";
+const PERIODS = ["Today", "All"] as const;
+const STATES = ["Open", "Closed"] as const;
+type Period = (typeof PERIODS)[number];
+type State = (typeof STATES)[number];
 const END = { open: "Open", target: "Hit target", stop: "Stopped out", timeout: "Timed out", manual: "Closed by you" } as const;
-const tone = (v: string | null) => (v === null ? "" : Number(v) < 0 ? "down" : Number(v) > 0 ? "up" : "");
+const tone = (v: string | number | null) => (v === null ? "" : Number(v) < 0 ? "down" : Number(v) > 0 ? "up" : "");
+
+const nyDay = (iso: string | Date) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+const accountName = (a: { id: string; name?: string | null }) => a.name?.trim() || `Account ${a.id.slice(-4)}`;
 
 interface Row {
   key: string;
@@ -14,40 +21,117 @@ interface Row {
   kind: "Real" | "Practice";
   detail: string;
   pnl: string | null;
-  open: boolean;
   closeId?: number;
 }
 
-/** Section 3: every trade booked. Real ones are your Robinhood positions (all accounts are real);
- *  Practice ones are the dummy account kept here, with pretend money on real prices. */
+interface CalView { month: string; calendar: CalendarDay[]; month_gain: string | null; month_gain_pct: string | null }
+
+const monthOf = (day: string) => `${day.slice(0, 7)}-01`;
+function shiftMonth(month: string, by: number): string {
+  const d = new Date(`${month}T12:00:00`);
+  d.setMonth(d.getMonth() + by);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
+/** Trades you have booked. Real ones are your Robinhood positions; Practice ones are the dummy
+ *  account kept here. Filter by account, period and state; the calendar shows each day's result. */
 export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: string) => void }) {
   const polled = usePoll<PaperView>("/api/paper", 10_000);
+  const accounts = usePoll<AccountsView>("/api/accounts", 60_000);
   const [local, setLocal] = useState<PaperView | null>(null);
-  const [filter, setFilter] = useState<Filter>("All");
+  const [period, setPeriod] = useState<Period>("Today");
+  const [state, setState] = useState<State>("Open");
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [calOpen, setCalOpen] = useState(false);
+  const [month, setMonth] = useState(() => monthOf(nyDay(new Date())));
+  const [cal, setCal] = useState<CalView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const paper = local ?? polled;
 
+  const list: AccountRow[] = useMemo(() => accounts?.accounts ?? [], [accounts]);
+  const names = new Map(list.map((a) => [a.id, accountName(a)]));
+  const defaults = useMemo(() => new Set([PRACTICE, ...list.filter((a) => a.kind === "day").map((a) => a.id)]), [list]);
+  const chosen = picked ?? defaults;
+  const toggle = (id: string) => {
+    const next = new Set(chosen);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  };
+  const realIds = list.filter((a) => chosen.has(a.id)).map((a) => a.id);
+  const withPractice = chosen.has(PRACTICE);
+  const today = nyDay(new Date());
+
   const rows: Row[] = [];
-  for (const p of live.portfolio?.positions ?? []) {
-    rows.push({
-      key: `rh-${p.symbol}`, symbol: p.symbol, kind: "Real", open: true,
-      detail: `${Number(p.qty) < 0 ? "Short" : "Long"} · ${p.qty} shares · Robinhood ${p.accounts.join(", ")}`, pnl: p.total_pnl,
-    });
+  if (state === "Open") {
+    for (const p of live.portfolio?.positions ?? []) {
+      if (!p.accounts.some((a) => chosen.has(a))) continue;
+      rows.push({
+        key: `rh-${p.symbol}`, symbol: p.symbol, kind: "Real",
+        pnl: period === "Today" ? p.day_pnl : p.total_pnl,
+        detail: `${Number(p.qty) < 0 ? "Short" : "Long"} · ${p.qty} shares · ${p.accounts.map((a) => names.get(a) ?? `Account ${a.slice(-4)}`).join(" + ")}`,
+      });
+    }
   }
-  for (const t of paper?.open ?? []) {
-    rows.push({
-      key: `pp-${t.id}`, symbol: t.symbol, kind: "Practice", open: true, closeId: t.id, pnl: t.pnl,
-      detail: `${t.side === "long" ? "Long" : "Short"} · ${t.qty} shares · in $${Number(t.entry).toFixed(2)} · stop $${Number(t.stop).toFixed(2)} · target $${Number(t.target).toFixed(2)} · pretend`,
-    });
+  if (withPractice) {
+    if (state === "Open") {
+      for (const t of paper?.open ?? []) {
+        rows.push({
+          key: `pp-${t.id}`, symbol: t.symbol, kind: "Practice", closeId: t.id, pnl: t.pnl,
+          detail: `${t.side === "long" ? "Long" : "Short"} · ${t.qty} shares · in $${Number(t.entry).toFixed(2)} · stop $${Number(t.stop).toFixed(2)} · target $${Number(t.target).toFixed(2)} · practice`,
+        });
+      }
+    } else {
+      for (const t of paper?.closed ?? []) {
+        if (period === "Today" && (!t.closed_at || nyDay(t.closed_at) !== today)) continue;
+        rows.push({
+          key: `pc-${t.id}`, symbol: t.symbol, kind: "Practice", pnl: t.pnl,
+          detail: `${t.side === "long" ? "Long" : "Short"} · ${END[t.state]} · ${Number(t.r_multiple ?? 0).toFixed(2)}R · practice`,
+        });
+      }
+    }
   }
-  for (const t of paper?.closed ?? []) {
-    rows.push({
-      key: `pc-${t.id}`, symbol: t.symbol, kind: "Practice", open: false, pnl: t.pnl,
-      detail: `${t.side === "long" ? "Long" : "Short"} · ${END[t.state]} · ${Number(t.r_multiple ?? 0).toFixed(2)}R · pretend`,
-    });
-  }
-  const shown = rows.filter((r) => filter === "All" || r.kind === filter);
-  const balance = paper ? { label: "Practice balance (pretend)", value: paper.equity } : null;
+
+  // today's numbers
+  const day = accounts?.day;
+  const practiceToday = (paper?.closed ?? []).filter((t) => t.closed_at && nyDay(t.closed_at) === today).reduce((s, t) => s + Number(t.pnl ?? 0), 0);
+  const practicePct = paper ? (practiceToday / Number(paper.start_balance)) * 100 : null;
+
+  // the calendar for the accounts chosen, with practice results folded in
+  const idsKey = realIds.join(",");
+  const closedCount = paper?.closed.length ?? 0;
+  useEffect(() => {
+    if (!calOpen) return;
+    let current = true;
+    getJson<{ month: string; calendar: (CalendarDay & { base: string | null })[] }>(
+      `/api/accounts/calendar?ids=${encodeURIComponent(idsKey)}&month=${month}`,
+    ).then((r) => {
+      if (!current) return;
+      const byDay = new Map(r.calendar.map((d) => [d.day, { pnl: Number(d.pnl ?? 0), base: Number(d.base ?? 0), has: d.pnl !== null }]));
+      if (withPractice) {
+        for (const t of paper?.closed ?? []) {
+          if (!t.closed_at) continue;
+          const d = nyDay(t.closed_at);
+          if (monthOf(d) !== month) continue;
+          const cur = byDay.get(d) ?? { pnl: 0, base: 0, has: false };
+          byDay.set(d, { pnl: cur.pnl + Number(t.pnl ?? 0), base: cur.base, has: true });
+        }
+      }
+      const practiceBase = withPractice && paper ? Number(paper.start_balance) : 0;
+      const days = [...byDay].sort(([a], [b]) => a.localeCompare(b)).map(([d, v]) => {
+        const base = v.base + practiceBase;
+        return { day: d, pnl: v.has ? v.pnl.toFixed(2) : null, pct: v.has && base > 0 ? ((v.pnl / base) * 100).toFixed(2) : null };
+      });
+      const total = days.reduce((s, d) => s + Number(d.pnl ?? 0), 0);
+      const first = days.length > 0 ? byDay.get(days[0].day) : undefined;
+      const base0 = first ? first.base + practiceBase : 0;
+      setCal({ month: r.month, calendar: days, month_gain: days.length > 0 ? total.toFixed(2) : null, month_gain_pct: base0 > 0 ? ((total / base0) * 100).toFixed(2) : null });
+    }, () => current && setCal(null));
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calOpen, idsKey, month, withPractice, closedCount]);
 
   const close = async (id: number) => {
     setError(null);
@@ -60,19 +144,68 @@ export function TradesBooked({ live, onOpen }: { live: LiveState; onOpen: (s: st
 
   return (
     <section className="stack tight" id="trades-booked" aria-label="Trades booked">
-      <div className="toolbar">
-        <div className="filters" role="group" aria-label="Filter trades">
-          {FILTERS.map((f) => (
-            <button key={f} type="button" className="chip-button" aria-pressed={f === filter} onClick={() => setFilter(f)}>{f}</button>
-          ))}
+      <div className="today-strip" aria-label="Today">
+        <div className="tile">
+          <span className="lbl">Day trading today</span>
+          <b className={`num ${tone(day?.day_change ?? null)}`}>{day?.day_change == null ? "—" : formatMoney(day.day_change, { signed: true, cents: true })}</b>
+          <span className={tone(day?.day_pct ?? null)}>{day?.day_pct == null ? "" : formatPct(day.day_pct, { signed: true })}</span>
         </div>
-        {balance && <span className="lbl">{balance.label} <b className="num">{formatMoney(balance.value, { cents: true })}</b></span>}
+        <div className="tile">
+          <span className="lbl">Realized</span>
+          <b className="num">{day?.realized == null ? "—" : formatMoney(day.realized, { signed: true, cents: true })}</b>
+          <span className="lbl">{day?.unrealized == null ? "" : `${formatMoney(day.unrealized, { signed: true, cents: true })} still open`}</span>
+        </div>
+        <div className="tile">
+          <span className="lbl">Practice today</span>
+          <b className={`num ${tone(practiceToday)}`}>{formatMoney(String(practiceToday), { signed: true, cents: true })}</b>
+          <span className="lbl">{practicePct === null ? "" : `${formatPct(String(practicePct), { signed: true })} closed today`}</span>
+        </div>
+        <div className="tile">
+          <span className="lbl">Practice balance</span>
+          <b className="num">{paper ? formatMoney(paper.equity, { cents: true }) : "—"}</b>
+          <span className="lbl">pretend money</span>
+        </div>
       </div>
-      <p className="lbl sub">Real trades are your Robinhood positions, read from the app. Practice trades are the dummy account kept here: pretend money, real prices.</p>
+
+      <div className="filter-block">
+        <div className="filters" role="group" aria-label="Accounts to include">
+          <span className="lbl">Accounts</span>
+          {list.map((a) => (
+            <button key={a.id} type="button" className="chip-button" aria-pressed={chosen.has(a.id)} onClick={() => toggle(a.id)}
+              title={a.kind === "day" ? "Day trading account" : "Regular account"}>
+              {accountName(a)}{a.kind === "day" ? " · Day" : ""}
+            </button>
+          ))}
+          <button type="button" className="chip-button" aria-pressed={withPractice} onClick={() => toggle(PRACTICE)}>Practice</button>
+        </div>
+        <div className="filters" role="group" aria-label="Period">
+          <span className="lbl">Period</span>
+          {PERIODS.map((p) => <button key={p} type="button" className="chip-button" aria-pressed={p === period} onClick={() => setPeriod(p)}>{p}</button>)}
+        </div>
+        <div className="filters" role="group" aria-label="State">
+          <span className="lbl">State</span>
+          {STATES.map((s) => <button key={s} type="button" className="chip-button" aria-pressed={s === state} onClick={() => setState(s)}>{s}</button>)}
+          <button type="button" className="icon-btn cal-toggle" aria-expanded={calOpen} aria-label="Calendar of days" onClick={() => setCalOpen((o) => !o)}>📅 Calendar</button>
+        </div>
+      </div>
+
+      {calOpen && (
+        <div className="stack tight">
+          <div className="row">
+            <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))}>‹</button>
+            <span className="lbl">Days at +2% or more show in strong green</span>
+            <button type="button" className="icon-btn" aria-label="Next month" onClick={() => setMonth((m) => shiftMonth(m, 1))}>›</button>
+          </div>
+          <DayCalendar view={cal ?? { month, calendar: [], month_gain: null, month_gain_pct: null }} title="Selected accounts" />
+        </div>
+      )}
+
       {error && <p className="note down" role="alert">{error}</p>}
-      {shown.length === 0 && <p className="card lbl">No trades yet. Open an idea and press Practice, or book one on Robinhood.</p>}
+      {period === "Today" && state === "Open" && <p className="lbl sub">Real rows show today's change. Switch Period to All for the total since you bought.</p>}
+      {state === "Closed" && realIds.length > 0 && <p className="lbl sub">Robinhood closed trades aren't itemised here. Their realized total is in the strip above and the calendar.</p>}
+      {rows.length === 0 && <p className="card lbl">Nothing matches these filters.</p>}
       <ul className="plain stack tight">
-        {shown.map((r) => (
+        {rows.map((r) => (
           <li key={r.key} className="trade-row">
             <button type="button" className="trade-sym" onClick={() => onOpen(r.symbol)}><b>{r.symbol}</b></button>
             <span className={`chip kind-${r.kind.toLowerCase()}`}>{r.kind}</span>

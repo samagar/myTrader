@@ -350,6 +350,17 @@ async def accounts(request: Request) -> Any:
     return to_json(_container(request).accounts.view())
 
 
+@router.get("/accounts/calendar")
+async def accounts_calendar(request: Request, ids: str = "", month: str | None = None) -> Any:
+    """Daily realized gain for the accounts named in `ids` (comma separated, as shown in the UI)."""
+    try:
+        first = date.fromisoformat(month) if month else None
+    except ValueError:
+        raise HTTPException(422, detail="month must look like 2026-11-01.") from None
+    wanted = [i for i in ids.split(",") if i][:20]
+    return to_json(_container(request).accounts.calendar(wanted, first))
+
+
 class KindBody(BaseModel):
     id: str
     kind: Literal["regular", "day"]

@@ -174,6 +174,17 @@ class AccountBook:
 
     # --- views --------------------------------------------------------------------------
 
+    def calendar(self, masked: list[str], month: date | None = None) -> dict:
+        """The day-by-day realized gain for the accounts you pick (by the masked ids the UI shows)."""
+        first = (month or self._today()).replace(day=1)
+        with session_scope(self._engine) as s:
+            rows = [_Row(r.day, r.account_id, r.equity, r.realized) for r in s.scalars(select(AccountDay).order_by(AccountDay.day))]
+        wanted = set(masked)
+        ids = {r.account_id for r in rows if mask(r.account_id) in wanted}
+        calendar, month_sum, start_equity = _calendar(rows, ids, first)
+        return {"month": first.isoformat(), "calendar": calendar, "month_gain": month_sum,
+                "month_gain_pct": _pct(month_sum, start_equity), "month_equity_base": start_equity}
+
     def view(self, month: date | None = None) -> dict:
         today = self._today()
         first = (month or today).replace(day=1)
@@ -215,20 +226,8 @@ class AccountBook:
                     "unrealized": (change - realized) if change is not None and realized is not None else None}
 
         day_ids = {a for a, k in kinds.items() if k == "day"}
-        calendar = []
-        month_sum: Decimal | None = None
-        start_equity: Decimal | None = None
-        for d in sorted({r.day for r in rows if r.account_id in day_ids and first <= r.day < _next_month(first)}):
-            todays = [r for r in rows if r.day == d and r.account_id in day_ids]
-            rl = [r.realized for r in todays if r.realized is not None]
-            amount = sum(rl, Decimal("0")) if rl else None
-            eq = [r.equity for r in todays if r.equity is not None]
-            base = sum(eq, Decimal("0")) if eq else None
-            if base is not None and start_equity is None:
-                start_equity = base
-            calendar.append({"day": d.isoformat(), "pnl": amount, "pct": _pct(amount, base)})
-            if amount is not None:
-                month_sum = (month_sum or Decimal("0")) + amount
+        calendar, month_sum, start_equity = _calendar(rows, day_ids, first)
+        calendar = [{k: v for k, v in c.items() if k != "base"} for c in calendar]
         if start_equity is None:  # backfilled days carry no equity; use today's as the base
             start_equity = group("day")["equity"]
         return {
@@ -239,6 +238,26 @@ class AccountBook:
             "month_gain": month_sum, "month_gain_pct": _pct(month_sum, start_equity),
             "month_equity_base": start_equity,
         }
+
+
+def _calendar(rows: list, ids: set[str], first: date) -> tuple[list[dict], Decimal | None, Decimal | None]:
+    """Realized gain by day for some accounts in one month: each day's amount, its percent of the
+    equity then, and the equity base, so another source (practice trades) can be folded in."""
+    calendar: list[dict] = []
+    month_sum: Decimal | None = None
+    start_equity: Decimal | None = None
+    for d in sorted({r.day for r in rows if r.account_id in ids and first <= r.day < _next_month(first)}):
+        todays = [r for r in rows if r.day == d and r.account_id in ids]
+        rl = [r.realized for r in todays if r.realized is not None]
+        amount = sum(rl, Decimal("0")) if rl else None
+        eq = [r.equity for r in todays if r.equity is not None]
+        base = sum(eq, Decimal("0")) if eq else None
+        if base is not None and start_equity is None:
+            start_equity = base
+        calendar.append({"day": d.isoformat(), "pnl": amount, "pct": _pct(amount, base), "base": base})
+        if amount is not None:
+            month_sum = (month_sum or Decimal("0")) + amount
+    return calendar, month_sum, start_equity
 
 
 def _next_month(d: date) -> date:

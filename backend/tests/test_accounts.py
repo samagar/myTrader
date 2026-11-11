@@ -43,6 +43,16 @@ def test_classifying_accounts_groups_them_and_builds_the_day_trading_calendar(bo
     assert v["month_gain"] == D("-20")
 
 
+def test_calendar_covers_whichever_accounts_you_pick(book):
+    book.record([snap("111111", "30000"), snap("222222", "10000")], {"111111": D("60"), "222222": D("-20")})
+    both = book.calendar([mask("111111"), mask("222222")])
+    assert both["calendar"][0]["pnl"] == D("40") and both["calendar"][0]["base"] == D("40000")
+    assert both["month_gain"] == D("40")
+    one = book.calendar([mask("222222")])
+    assert one["calendar"] == [{"day": "2026-11-04", "pnl": D("-20"), "pct": D("-0.20"), "base": D("10000")}]
+    assert book.calendar([])["calendar"] == []
+
+
 def test_unknown_account_or_kind_is_rejected(book):
     book.record([snap("111111", "1")], None)
     with pytest.raises(ValueError):

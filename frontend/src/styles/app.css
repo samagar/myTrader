@@ -543,3 +543,15 @@ h1, h2, h3 { letter-spacing: -0.015em; }
 .tabbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding-right: var(--gutter); }
 .tabbar .tabs { flex: 0 1 auto; }
 .tabbar .guard { margin-left: auto; padding: 6px 14px; border-radius: 999px; gap: 6px 14px; font-size: 13px; }
+
+/* Booked trades: today strip, filters, calendar */
+.today-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.today-strip .tile { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--border); }
+.today-strip .tile b { font-size: 20px; font-family: var(--font-display); }
+@media (max-width: 760px) { .today-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.filter-block { display: flex; flex-direction: column; gap: 8px; }
+.filter-block .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.filter-block .filters > .lbl { min-width: 62px; }
+.cal-toggle { margin-left: 8px; }
+.cal-cell[data-kind="great"] { background: var(--up); color: var(--ground); font-weight: 600; }
+.cal-cell[data-kind="great"] .cal-n { color: inherit; opacity: .8; }
