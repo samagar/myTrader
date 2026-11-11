@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import logging
 import re
 import xml.etree.ElementTree as ET
@@ -48,7 +49,7 @@ def parse(xml_text: str, source: str, now: datetime) -> list[Headline]:
     root = ET.fromstring(xml_text)
     out: list[Headline] = []
     for item in root.iter("item"):
-        title = re.sub(r"\s+", " ", (item.findtext("title") or "")).strip()
+        title = re.sub(r"\s+", " ", html.unescape(item.findtext("title") or "")).strip()
         link = (item.findtext("link") or "").strip()
         if not title or not link.startswith("https://"):
             continue

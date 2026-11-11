@@ -32,10 +32,12 @@ function Card({ n }: { n: NewsItem }) {
       <h3 className="ncard-title">{n.title}</h3>
       {n.summary && <p className="ncard-sub">{n.summary}</p>}
       <div className="ncard-foot">
-        <span className="chips">
-          {n.catalyst && <span className="lean">{n.catalyst}</span>}
-          <span className={`lean ${n.lean}`}>{n.lean}</span>
-        </span>
+        {(n.symbols ?? []).length > 0 ? (
+          <span className="chips">
+            {n.catalyst && <span className="lean">{n.catalyst}</span>}
+            <span className={`lean ${n.lean}`}>{n.lean}</span>
+          </span>
+        ) : <span />}
         <a className="know" href={n.url} target="_blank" rel="noopener noreferrer">Know more ↗</a>
       </div>
     </article>

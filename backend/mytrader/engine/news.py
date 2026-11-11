@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import html
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -69,7 +70,7 @@ def symbol_lean(headlines: list[Headline]) -> float:
 
 
 def _short(text: str | None, limit: int = 220) -> str:
-    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text or "")).strip()
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text or ""))).strip()
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 

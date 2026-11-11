@@ -74,16 +74,11 @@ function Page({ tab, live }: { tab: TabId; live: LiveState }) {
   return <Trade live={live} />;
 }
 
-/** A collapsed drawer: a thin strip that expands on click. */
-function Strip({ label, onOpen }: { label: string; onOpen: () => void }) {
-  return <button type="button" className="drawer-strip" onClick={onOpen} aria-label={`Open ${label}`}><span>{label}</span></button>;
-}
-
 export function AppShell({ live }: { live: LiveState }) {
   const [tab, setTab] = useState<TabId>(tabFromHash);
   const [theme, toggleTheme] = useTheme();
-  const [news, setNews] = useState(() => window.innerWidth >= 1200);
-  const [movers, setMovers] = useState(() => window.innerWidth >= 1500);
+  const [news, setNews] = useState(false);
+  const [movers, setMovers] = useState(false);
   const [watch, setWatch] = useState(false);
   const [symbol, setSymbol] = useState<string | null>(null);
 
@@ -142,8 +137,8 @@ export function AppShell({ live }: { live: LiveState }) {
       <Banners live={live} />
       <div className="with-drawer">
         <div className="main-col"><Page tab={tab} live={live} /></div>
-        {movers ? <MoversDrawer inPlay={live.in_play} onOpen={setSymbol} onClose={() => setMovers(false)} /> : <Strip label="Movers" onOpen={() => toggle("movers")} />}
-        {news ? <NewsDrawer onClose={() => setNews(false)} /> : <Strip label="News" onOpen={() => toggle("news")} />}
+        {movers && <MoversDrawer inPlay={live.in_play} onOpen={setSymbol} onClose={() => setMovers(false)} />}
+        {news && <NewsDrawer onClose={() => setNews(false)} />}
       </div>
       {watch && <WatchlistModal onClose={() => setWatch(false)} onOpen={setSymbol} />}
       {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}

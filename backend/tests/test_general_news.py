@@ -39,3 +39,14 @@ def test_get_merges_feeds_caches_and_survives_a_failed_feed():
     asyncio.run(feed.get("world"))
     assert len(calls) == 2  # second read came from the cache
     assert asyncio.run(feed.get("sports")) == []
+
+
+def test_html_entities_in_headlines_and_summaries_are_decoded():
+    from datetime import datetime, timezone
+    from mytrader.engine.general_news import parse
+    now = datetime(2026, 11, 10, 20, tzinfo=timezone.utc)
+    xml = ('<rss><channel><item><title>Fear &amp;amp; Greed</title><link>https://x.test/a</link>'
+           '<pubDate>Tue, 10 Nov 2026 19:00:00 GMT</pubDate><description>S&amp;amp;P up</description></item></channel></rss>')
+    h = parse(xml, "T", now)[0]
+    assert h.title == "Fear & Greed"
+    assert "S&P" in h.summary
