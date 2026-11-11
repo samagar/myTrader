@@ -789,3 +789,12 @@ h1 { font-weight: 700; background: none; color: var(--text); -webkit-background-
 .field-clear { right: 10px; width: 26px; height: 26px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: 11px; }
 .field-clear:hover { background: var(--accent); color: #fff; }
 .search { width: min(420px, 100%); }
+
+/* header: rich violet-to-indigo band */
+.topbar { background: linear-gradient(115deg, #2a1f6b 0%, #4630b8 48%, #7a4fe0 100%); border-bottom: 1px solid rgba(255,255,255,.14); box-shadow: 0 10px 30px -14px rgba(60,40,160,.55); backdrop-filter: none; }
+.topbar .brand { color: #fff; text-shadow: 0 1px 12px rgba(255,255,255,.25); }
+.topbar-right .icon-btn { background: rgba(255,255,255,.12); color: #fff; border: 1.5px solid rgba(255,255,255,.28); box-shadow: none; backdrop-filter: blur(6px); }
+.topbar-right .icon-btn:hover { background: rgba(255,255,255,.22); border-color: rgba(255,255,255,.55); color: #fff; box-shadow: 0 8px 18px -8px rgba(0,0,0,.4); }
+.topbar-right .icon-btn[aria-pressed="true"] { background: #fff; background-image: none; color: #3a26a8; border-color: #fff; box-shadow: 0 8px 20px -8px rgba(0,0,0,.45); }
+.topbar-right .pill { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.25); }
+.topbar-right .pill.demo { color: #ffe3a1; }
