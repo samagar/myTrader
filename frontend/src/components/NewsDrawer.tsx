@@ -91,6 +91,7 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
   }, [big]);
   const controls = (
     <>
+      <div className="news-controls">
       <div className="news-search">
         <SearchField label={big ? "Search news (large view)" : "Search news"} placeholder="Search saved news: ticker, word…" value={text} onValue={setText} />
         {searching && (
@@ -104,7 +105,8 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
           <button key={f.id} type="button" className="chip-button" data-cat={f.id} aria-pressed={feeds.includes(f.id)} onClick={() => toggle(f.id)}>{f.label}</button>
         ))}
       </div>
-      {searching ? <p className="lbl sub">Saved headlines, kept for 90 days.</p> : <p className="lbl sub">World and US news come from public feeds, financial from market wires. Tags come from the wording, not AI.</p>}
+      </div>
+      {searching && <p className="lbl sub">Saved headlines, kept for 90 days.</p>}
       <div className="ncards">
         {items === null && <p className="lbl">Loading…</p>}
         {items?.length === 0 && <p className="lbl">{searching ? "Nothing saved matches." : "No recent headlines."}</p>}

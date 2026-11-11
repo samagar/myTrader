@@ -755,3 +755,12 @@ h1 { font-weight: 700; background: none; color: var(--text); -webkit-background-
 .ncard[data-read="true"] { opacity: .55; }
 .read-toggle { align-self: center; margin-top: 8px; }
 .news-big .ncard .know { padding: 0 12px; }
+
+/* news filters on one row */
+.news-controls { display: flex; flex-direction: column; gap: 8px; }
+.news-controls .news-search { margin: 0; }
+.news-filters { display: flex; flex-wrap: nowrap; gap: 6px; }
+.news-filters .chip-button { padding: 0 11px; white-space: nowrap; }
+.news-big .news-controls { flex-direction: row; align-items: center; gap: 14px; }
+.news-big .news-controls .news-search { flex: 1; min-width: 0; }
+.news-big .news-filters { flex: 0 0 auto; }
