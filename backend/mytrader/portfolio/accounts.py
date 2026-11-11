@@ -18,7 +18,7 @@ from mytrader.portfolio.calendar import NY
 from mytrader.portfolio.tables import DecimalText
 
 log = logging.getLogger(__name__)
-Kind = Literal["regular", "day"]
+Kind = Literal["regular", "day", "practice"]
 
 
 class AccountKind(Base):
@@ -89,8 +89,8 @@ class AccountBook:
 
     def set_kind(self, masked: str, kind: str) -> None:
         """Set by the masked id the UI shows; unknown ids are an error."""
-        if kind not in ("regular", "day"):
-            raise ValueError("Pick Regular or Day trading.")
+        if kind not in ("regular", "day", "practice"):
+            raise ValueError("Pick Regular, Day trading or Practice.")
         with session_scope(self._engine) as s:
             known = set(s.scalars(select(AccountDay.account_id).distinct())) | set(s.scalars(select(AccountKind.account_id)))
             matches = [a for a in known if mask(a) == masked]
@@ -234,7 +234,7 @@ class AccountBook:
         return {
             "month": first.isoformat(),
             "accounts": accounts,
-            "all": group(None), "day": group("day"), "regular": group("regular"),
+            "all": group(None), "day": group("day"), "regular": group("regular"), "practice": group("practice"),
             "calendar": calendar,
             "month_gain": month_sum, "month_gain_pct": _pct(month_sum, start_equity),
             "month_equity_base": start_equity,

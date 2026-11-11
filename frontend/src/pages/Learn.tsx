@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { SearchField } from "../components/SearchField";
 import { sendJson, usePoll } from "../api/client";
 import type { LearningDay, MorningView } from "../api/types";
+import { TradeLessons } from "../components/TradeLessons";
+import { TrackRecord } from "../components/TrackRecord";
 import { LESSONS, WORKED, lessonOfTheDay, type Lesson } from "../lib/lessons";
 
 const TOPICS = ["All", "Indicators", "Setups", "Risk", "Shorting", "Tax"] as const;
@@ -67,6 +69,9 @@ export function Learn() {
             <h2 className="hero-title">{today.title}</h2>
             <Body lesson={today} example={example} />
           </section>
+
+          <TradeLessons />
+          <TrackRecord />
 
           <section className="stack tight" aria-label="Lesson library">
             <h2 className="h">All lessons</h2>

@@ -43,6 +43,15 @@ def test_classifying_accounts_groups_them_and_builds_the_day_trading_calendar(bo
     assert v["month_gain"] == D("-20")
 
 
+def test_an_account_can_be_marked_practice(book):
+    book.record([snap("111111", "30000"), snap("222222", "10000")], None)
+    book.set_kind(mask("222222"), "practice")
+    v = book.view()
+    assert next(a for a in v["accounts"] if a["id"] == mask("222222"))["kind"] == "practice"
+    assert v["practice"]["count"] == 1 and v["practice"]["equity"] == D("10000")
+    assert v["regular"]["count"] == 1
+
+
 def test_unknown_account_or_kind_is_rejected(book):
     book.record([snap("111111", "1")], None)
     with pytest.raises(ValueError):

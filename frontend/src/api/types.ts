@@ -388,7 +388,7 @@ export interface SearchHit { symbol: string; name: string; type: string; exchang
 
 export interface AccountRow {
   id: string; // masked
-  kind: "regular" | "day";
+  kind: "regular" | "day" | "practice";
   name?: string | null;
   is_new?: boolean;
   first_seen?: string | null;
@@ -417,6 +417,7 @@ export interface AccountsView {
   all: AccountGroup;
   day: AccountGroup;
   regular: AccountGroup;
+  practice?: AccountGroup;
   calendar: CalendarDay[];
   month_gain: Money | null;
   month_gain_pct: Percent | null;
@@ -440,4 +441,11 @@ export interface HarvestView {
   total_loss: Money;
   skipped_shorts: number;
   caveats: string[];
+}
+
+export interface MarketRow {
+  symbol: string;
+  name: string;
+  price: Money;
+  change_pct: Percent | null;
 }

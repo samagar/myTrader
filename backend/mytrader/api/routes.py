@@ -42,6 +42,27 @@ async def regime(request: Request) -> Any:
     return to_json(_container(request).regime.last)
 
 
+INDEXES = (("SPY", "S&P 500"), ("QQQ", "Nasdaq 100"), ("DIA", "Dow"), ("IWM", "Russell 2000"), ("VIXY", "Volatility"))
+
+
+@router.get("/markets")
+async def markets(request: Request) -> Any:
+    """One row of market index ETFs: price and change from the prior close."""
+    container = _container(request)
+    try:
+        quotes = await container.quote_provider.get_quotes([s for s, _ in INDEXES])
+    except ProviderError:
+        quotes = {}
+    rows = []
+    for sym, name in INDEXES:
+        q = quotes.get(sym)
+        if q is None:
+            continue
+        change = (q.price - q.prior_close) / q.prior_close * 100 if q.prior_close else None
+        rows.append({"symbol": sym, "name": name, "price": q.price, "change_pct": change})
+    return to_json(rows)
+
+
 @router.get("/status")
 async def status(request: Request) -> Any:
     return to_json(_container(request).status_view())
@@ -331,7 +352,7 @@ async def accounts(request: Request) -> Any:
 
 class KindBody(BaseModel):
     id: str
-    kind: Literal["regular", "day"]
+    kind: Literal["regular", "day", "practice"]
 
 
 @router.post("/accounts/kind")

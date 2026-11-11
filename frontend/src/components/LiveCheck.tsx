@@ -11,16 +11,17 @@ const money = (v: string | null | undefined) => (v == null ? "—" : `$${Number(
 
 /** Suggested levels from the last close. Starting points to confirm against the live price. */
 export function PlanTiles({ plan, side }: { plan: IndicativePlan; side: "buy" | "short" }) {
+  const sessions = plan.hold.includes("same day") ? "Same day" : "2–5 sessions";
+  const sub = plan.hold.includes("same day") ? "out by the close" : "about 2 to 5 trading days";
   return (
     <div>
-      <h3 className="h">Suggested levels · {side === "buy" ? "buy" : "short"}</h3>
-      <div className="plan">
-        <div className="tile"><span className="lbl">Entry near</span><b>{money(plan.entry)}</b></div>
+      <div className="plan levels" role="group" aria-label={`Levels to ${side === "buy" ? "buy" : "short"}`}>
+        <div className="tile"><span className="lbl">Entry</span><b>{money(plan.entry)}</b><span className="lbl">{side === "buy" ? "buy near" : "short near"}</span></div>
         <div className="tile"><span className="lbl">Stop</span><b className="down">{money(plan.stop)}</b><span className="lbl">risk {plan.risk_pct}%</span></div>
-        <div className="tile"><span className="lbl">Target</span><b className="up">{money(plan.target)}</b><span className="lbl">{Number(plan.reward_risk)}:1 reward to risk</span></div>
-        <div className="tile"><span className="lbl">Hold</span><b>{plan.hold}</b></div>
+        <div className="tile"><span className="lbl">Target</span><b className="up">{money(plan.target)}</b><span className="lbl">{Number(plan.reward_risk)}:1 reward</span></div>
+        <div className="tile"><span className="lbl">Hold</span><b>{sessions}</b><span className="lbl">{sub}</span></div>
       </div>
-      <p className="lbl note">Worked out from yesterday's close and typical daily move. Re-check against the live price before entering.</p>
+      <p className="lbl note">From yesterday's close. Re-check against the live price.</p>
     </div>
   );
 }

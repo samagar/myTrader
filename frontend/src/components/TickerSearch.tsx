@@ -6,7 +6,6 @@ import type { SearchHit, SymbolView } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
 import { LiveCheck, PlanTiles } from "./LiveCheck";
 import { PracticeButton } from "./PracticeButton";
-import { Technicals } from "./Technicals";
 
 function compact(n: number | null): string {
   if (n === null) return "—";
@@ -45,15 +44,22 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
 
   const v = view && view !== "missing" ? view : null;
   const a = v?.analysis ?? null;
+  const t = v?.technicals ?? null;
+  const oneLiner = v ? (v.info.summary.split(/(?<=[.!?])\s/)[0] ?? "").trim() : "";
+  const about = [v?.info.sector, v?.info.market_cap != null ? `${compact(v.info.market_cap)} market cap` : null].filter(Boolean).join(" · ");
   return (
     <div className="modal-back" role="presentation" onClick={onClose}>
       <section className="modal" role="dialog" aria-modal="true" aria-label={`${symbol} details`} onClick={(e) => e.stopPropagation()}>
         <div className="row top">
-          <div>
+          <div className="modal-title">
             <h2 className="signal-title">{symbol}</h2>
-            {v && <span className="lbl">{v.info.name}</span>}
+            {a && <span className={`side ${a.side}`}>{a.side === "buy" ? "Buy" : a.side === "short" ? "Short" : "Watch"}{a.side !== "watch" ? ` · ${a.style === "swing" ? "Swing" : "Day"}` : ""}</span>}
+            {a && <span className="lbl">Typical move {num(a.atr_pct, 1)}% a day</span>}
           </div>
           <div className="row-gap">
+            {a?.plan && a.side !== "watch" && (
+              <PracticeButton compact symbol={symbol} side={a.side === "buy" ? "long" : "short"} style={a.style} stop={a.plan.stop} target={a.plan.target} source="search" />
+            )}
             {v && <button type="button" className="icon-btn" aria-pressed={v.watching} onClick={() => toggleWatch(v.watching)}>{v.watching ? "★ Watching" : "☆ Watch"}</button>}
             <button type="button" className="icon-btn" onClick={onClose}>Close</button>
           </div>
@@ -64,52 +70,43 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
         {v && (
           <div className="stack">
             <div className="row">
-              <span className="big-price num">${num(v.info.price)}</span>
-              {v.info.change_pct !== null && <span className={isNegative(v.info.change_pct) ? "down" : "up"}>{formatPct(v.info.change_pct, { signed: true })}</span>}
-              {a && <span className={`side ${a.side}`}>{a.side === "buy" ? "Buy" : a.side === "short" ? "Short" : "Watch"}{a.side !== "watch" ? ` · ${a.style === "swing" ? "Swing" : "Day"}` : ""} · {a.conviction}</span>}
+              <span className="lbl">{v.info.name}</span>
+              <span>
+                <b className="big-price num">${num(v.info.price)}</b>{" "}
+                {v.info.change_pct !== null && <span className={isNegative(v.info.change_pct) ? "down" : "up"}>{formatPct(v.info.change_pct, { signed: true })}</span>}
+              </span>
             </div>
-            <div className="plan">
-              <div className="tile"><span className="lbl">Market cap</span><b>{compact(v.info.market_cap)}</b></div>
-              <div className="tile"><span className="lbl">P/E</span><b>{num(v.info.pe, 1)}</b></div>
-              <div className="tile"><span className="lbl">52-week range</span><b>${num(v.info.low_52w, 0)}–${num(v.info.high_52w, 0)}</b></div>
-              <div className="tile"><span className="lbl">Avg volume</span><b>{compact(v.info.avg_volume)}</b></div>
-              <div className="tile"><span className="lbl">Beta</span><b>{num(v.info.beta)}</b></div>
-              <div className="tile"><span className="lbl">Sector</span><b>{v.info.sector ?? "—"}</b></div>
-            </div>
-            {v.info.summary && <p className="lbl clamp3">{v.info.summary}</p>}
-            {a && (
-              <div className="callout">
-                <b>On today's list</b>
-                <ul>{a.why.map((w) => <li key={w}>{w}</li>)}</ul>
-                {a.against.length > 0 && <ul className="warn">{a.against.map((w) => <li key={w}>{w}</li>)}</ul>}
-              </div>
-            )}
-            {v.technicals ? (
-              <div>
-                <h3 className="h">Technical analysis</h3>
-                <p className="lbl note">
-                  Support ${num(v.technicals.support)} · Resistance ${num(v.technicals.resistance)} · Typical move {num(v.technicals.atr_pct, 1)}% a day
-                </p>
-                <Technicals readings={v.technicals.readings} />
-              </div>
-            ) : (
-              <p className="lbl">Not enough price history here for a technical read.</p>
-            )}
             {a?.plan && a.side !== "watch" && <PlanTiles plan={a.plan} side={a.side} />}
-            {a?.plan && a.side !== "watch" && (
-              <PracticeButton symbol={symbol} side={a.side === "buy" ? "long" : "short"} style={a.style} stop={a.plan.stop} target={a.plan.target} source="search" />
-            )}
             <LiveCheck symbol={symbol} />
-            <AskSonnet symbol={symbol} />
-            {v.news.length > 0 && (
-              <div>
-                <h3 className="h">News</h3>
-                {v.news.map((n) => (
-                  <div key={n.url} className="news-item"><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><span className="meta"><span className={`lean ${n.lean}`}>{n.lean}</span><span>{n.source}</span></span></div>
-                ))}
+            <details className="fold">
+              <summary>Technicals</summary>
+              <div className="plan compact">
+                <div className="tile"><span className="lbl">Last close</span><b>${num(t ? t.close : v.info.previous_close)}</b></div>
+                <div className="tile"><span className="lbl">Support</span><b>${num(t?.support ?? null)}</b></div>
+                <div className="tile"><span className="lbl">Resistance</span><b>${num(t?.resistance ?? null)}</b></div>
               </div>
-            )}
-            {!a && <p className="lbl note">Not on today's list, so no buy or short call. Add it to your watchlist to analyse it every morning.</p>}
+              {t ? (
+                <ul className="plain read-chips" aria-label="Indicators">
+                  {t.readings.map((r) => (
+                    <li key={r.name} className="chip" data-stance={r.stance} title={r.note}>
+                      {r.stance === "bull" ? "▲" : r.stance === "bear" ? "▼" : "•"} {r.name} <span className="num">{r.value}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="lbl">Not enough price history here for a technical read.</p>}
+            </details>
+            <div className="about stack tight">
+              <h3 className="h">About</h3>
+              <p className="clamp1"><b>{v.info.name}</b>{oneLiner ? ` · ${oneLiner}` : ""}</p>
+              {about && <p className="lbl">{about}</p>}
+              {a && a.why.length > 0 && <p className="clamp2"><b>Why it's on the list:</b> {a.why.slice(0, 2).join(" · ")}</p>}
+              {a && a.against.length > 0 && <p className="clamp2 warn"><b>Against:</b> {a.against.slice(0, 1).join(" · ")}</p>}
+              {!a && <p className="lbl">Not on today's list, so no buy or short call. Watch it to analyse it every morning.</p>}
+              {v.news.slice(0, 2).map((n) => (
+                <div key={n.url} className="news-item"><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><span className="meta"><span className={`lean ${n.lean}`}>{n.lean}</span><span>{n.source}</span></span></div>
+              ))}
+            </div>
+            <AskSonnet symbol={symbol} />
           </div>
         )}
       </section>

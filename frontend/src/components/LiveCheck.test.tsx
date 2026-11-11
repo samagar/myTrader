@@ -36,5 +36,5 @@ test("suggested levels show entry, stop, target and hold", () => {
   render(<PlanTiles side="buy" plan={{ entry: "100.00", stop: "97.00", target: "106.00", risk_pct: "3.0", reward_risk: "2", hold: "close the same day" }} />);
   expect(screen.getByText("$97.00")).toBeInTheDocument();
   expect(screen.getByText("$106.00")).toBeInTheDocument();
-  expect(screen.getByText("close the same day")).toBeInTheDocument();
+  expect(screen.getByText("Same day")).toBeInTheDocument();
 });

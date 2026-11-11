@@ -1,6 +1,11 @@
 import { useLoad } from "../api/client";
 import type { RecordView, SetupStats } from "../api/types";
-import { setupName } from "./SignalList";
+
+function setupName(setup: string): string {
+  const words = setup.replace(/_/g, " ");
+  const named = words.replace(/^orb\b/, "Opening range breakout").replace(/^vwap/, "VWAP").replace(/ (long|short)$/, "");
+  return named.charAt(0).toUpperCase() + named.slice(1);
+}
 
 const pct = (v: string) => `${Math.round(Number(v) * 100)}%`;
 const r = (v: string) => `${Number(v) >= 0 ? "+" : "−"}${Math.abs(Number(v)).toFixed(2)}R`;

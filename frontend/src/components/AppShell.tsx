@@ -2,15 +2,16 @@ import { useEffect, useState } from "react";
 import type { LiveState, StatusView } from "../api/types";
 import { Learn } from "../pages/Learn";
 import { Portfolio } from "../pages/Portfolio";
-import { Practice } from "../pages/Practice";
 import { Settings } from "../pages/Settings";
 import { Trade } from "../pages/Trade";
 import { useTheme } from "../lib/theme";
+import { MarketBar } from "./MarketBar";
 import { NewsDrawer } from "./NewsDrawer";
+import { SymbolPanel } from "./TickerSearch";
+import { WatchlistModal } from "./WatchlistModal";
 
 const TABS = [
   { id: "trade", label: "Trade" },
-  { id: "practice", label: "Practice" },
   { id: "portfolio", label: "Portfolio" },
   { id: "learn", label: "Learn" },
   { id: "settings", label: "Settings" },
@@ -62,7 +63,6 @@ function Banners({ live }: { live: LiveState }) {
 
 function Page({ tab, live }: { tab: TabId; live: LiveState }) {
   if (tab === "trade") return <Trade live={live} />;
-  if (tab === "practice") return <Practice />;
   if (tab === "portfolio") return <Portfolio live={live} />;
   if (tab === "learn") return <Learn />;
   if (tab === "settings") return <Settings live={live} />;
@@ -73,6 +73,8 @@ export function AppShell({ live }: { live: LiveState }) {
   const [tab, setTab] = useState<TabId>(tabFromHash);
   const [theme, toggleTheme] = useTheme();
   const [news, setNews] = useState(() => window.innerWidth >= 1200);
+  const [watch, setWatch] = useState(false);
+  const [symbol, setSymbol] = useState<string | null>(null);
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash());
@@ -93,6 +95,7 @@ export function AppShell({ live }: { live: LiveState }) {
         <div className="topbar-right">
           {live.status?.demo && <span className="pill demo">Demo data</span>}
           <button type="button" className="icon-btn" aria-pressed={news} onClick={() => setNews((n) => !n)}>News</button>
+          <button type="button" className="icon-btn" onClick={() => setWatch(true)}>Watchlist</button>
           <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
             {theme === "dark" ? "Light" : "Dark"}
           </button>
@@ -115,11 +118,14 @@ export function AppShell({ live }: { live: LiveState }) {
           </button>
         ))}
       </nav>
+      <MarketBar />
       <Banners live={live} />
       <div className="with-drawer">
         <div className="main-col"><Page tab={tab} live={live} /></div>
         {news && <NewsDrawer onClose={() => setNews(false)} />}
       </div>
+      {watch && <WatchlistModal onClose={() => setWatch(false)} onOpen={setSymbol} />}
+      {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}
     </div>
   );
 }
