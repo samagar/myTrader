@@ -824,3 +824,11 @@ body { background: var(--ground); }
 .legend-group { display: inline-flex; align-items: center; gap: 16px; }
 
 .legend-group > span { display: inline-flex; align-items: center; gap: 7px; }
+
+/* one-line market read under the index chips */
+.trend-line { display: flex; align-items: center; gap: 10px; margin: 0; padding: 7px var(--gutter); font: 550 14.5px var(--font-text); color: var(--text); border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--card) 70%, transparent); }
+.trend-line b { font-weight: 700; letter-spacing: .06em; text-transform: uppercase; font-size: 12px; color: var(--muted); }
+.trend-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.trend-line[data-tone="up"] .trend-dot { background: var(--up); box-shadow: 0 0 0 4px color-mix(in srgb, var(--up) 22%, transparent); }
+.trend-line[data-tone="down"] .trend-dot { background: #e5533d; box-shadow: 0 0 0 4px color-mix(in srgb, #e5533d 22%, transparent); }
+.trend-line[data-tone="flat"] .trend-dot { background: #c9a227; box-shadow: 0 0 0 4px color-mix(in srgb, #c9a227 22%, transparent); }
