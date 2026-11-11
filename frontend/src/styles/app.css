@@ -629,3 +629,5 @@ h1 { font-size: 26px; font-weight: 800; background: linear-gradient(90deg, var(-
 .news-big .ncard-title { font-size: 19px; line-height: 1.35; }
 .news-big .ncard-sub { font-size: 16px; line-height: 1.55; -webkit-line-clamp: unset; display: block; }
 .news-big .lbl, .news-big .cat-tag, .news-big .know { font-size: 14px; }
+[aria-label="Consider for trading"] > .stack { margin-top: 14px; }
+[aria-label="Consider for trading"] > .stack + .stack { margin-top: 30px; }
