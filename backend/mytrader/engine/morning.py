@@ -192,8 +192,9 @@ class MorningService:
 
     async def technicals(self, symbol: str) -> Technicals | None:
         now = self._clock()
-        bars = await self._daily([symbol], "1Day", now - timedelta(days=HISTORY_DAYS), now)
-        return analyze(symbol, completed(bars.get(symbol, []), now))
+        feed = symbol.replace("-", ".")  # the bars source spells class shares BRK.B, not BRK-B
+        bars = await self._daily([feed], "1Day", now - timedelta(days=HISTORY_DAYS), now)
+        return analyze(symbol, completed(bars.get(feed, []), now))
 
     async def trending(self) -> list[Headline]:
         return await self._news.trending()
@@ -204,7 +205,7 @@ class MorningService:
         return next((e for e in [*cache.get("picks", []), *cache.get("watchlist", [])] if e["symbol"] == symbol), None)
 
     async def symbol_headlines(self, symbol: str) -> list[Headline]:
-        return await self._news.get([symbol])
+        return await self._news.get([symbol.replace("-", ".")])
 
     async def headlines(self, limit: int = 40) -> list[Headline]:
         """Recent news for the stocks being followed: watchlist, holdings, and today's picks."""

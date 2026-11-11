@@ -294,8 +294,15 @@ async def symbol_info(request: Request, symbol: str) -> Any:
     tech = news_rows = None
     analysed = None
     if service is not None:
-        tech = await service.technicals(symbol)
-        news_rows = await service.symbol_headlines(symbol)
+        # A data source that cannot handle this ticker must not hide the basic facts we do have.
+        try:
+            tech = await service.technicals(symbol)
+        except ProviderError:
+            tech = None
+        try:
+            news_rows = await service.symbol_headlines(symbol)
+        except ProviderError:
+            news_rows = None
         analysed = service.analysed(symbol)
     return to_json({
         "info": facts,
