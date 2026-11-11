@@ -631,3 +631,19 @@ h1 { font-size: 26px; font-weight: 800; background: linear-gradient(90deg, var(-
 .news-big .lbl, .news-big .cat-tag, .news-big .know { font-size: 14px; }
 [aria-label="Consider for trading"] > .stack { margin-top: 14px; }
 [aria-label="Consider for trading"] > .stack + .stack { margin-top: 30px; }
+
+/* news large view: a cozy list, one line of heading and one of sub heading per row */
+.news-big .ncards { display: flex; flex-direction: column; gap: 8px; }
+.news-big .ncard { display: grid; grid-template-columns: 200px minmax(0, 1fr) auto; grid-template-areas: "top title foot" "top sub foot"; column-gap: 18px; row-gap: 2px; align-items: center; padding: 10px 16px; border-radius: 12px; }
+.news-big .ncard-top { grid-area: top; flex-direction: column; align-items: flex-start; gap: 4px; }
+.news-big .ncard-title { grid-area: title; margin: 0; font-size: 16.5px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.news-big .ncard-sub { grid-area: sub; margin: 0; font-size: 14.5px; line-height: 1.4; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; -webkit-line-clamp: unset; }
+.news-big .ncard:not(:has(.ncard-sub)) .ncard-title { grid-row: 1 / span 2; }
+.news-big .ncard-foot { grid-area: foot; flex-direction: row; align-items: center; gap: 10px; }
+.news-big .ncard:hover { transform: none; }
+@media (max-width: 800px) { .news-big .ncard { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "title" "sub" "foot"; } .news-big .ncard-top { flex-direction: row; } }
+.modal-back:has(.news-big) { padding: 2.5vh 2vw; }
+.modal.news-big { width: min(1560px, 100%); max-height: 95vh; }
+.news-big .ncard { grid-template-columns: 240px minmax(0, 1fr) auto; }
+.news-big .ncard-top .tickers { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.news-big .ncard-top { min-width: 0; }
