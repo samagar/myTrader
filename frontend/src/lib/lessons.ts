@@ -1,3 +1,5 @@
+import { MORE_LESSONS, MORE_WORKED } from "./lessons-more";
+
 export interface Lesson {
   id: string;
   title: string;
@@ -9,7 +11,7 @@ export interface Lesson {
   mistake: string;
 }
 
-export const LESSONS: Lesson[] = [
+const BASE_LESSONS: Lesson[] = [
   {
     id: "ma", title: "Moving averages: the 50 and 200-day", topic: "Indicators", reading: "50-day average",
     summary: "An average of the last N closes. Price above it means buyers have been winning over that period.",
@@ -124,6 +126,8 @@ export const LESSONS: Lesson[] = [
   },
 ];
 
+export const LESSONS: Lesson[] = [...BASE_LESSONS, ...MORE_LESSONS];
+
 /** One lesson per day, rotating through the list. */
 export function lessonOfTheDay(date: Date): Lesson {
   const day = Math.floor(date.getTime() / 86_400_000);
@@ -131,7 +135,7 @@ export function lessonOfTheDay(date: Date): Lesson {
 }
 
 /** A worked example with numbers for each lesson. Shown under the lesson. */
-export const WORKED: Record<string, string> = {
+const BASE_WORKED: Record<string, string> = {
   ma: "A stock closes at $52 with its 50-day average at $47. It is 10.6% above the line, so a pullback toward $47 is common. Buying there with a stop under $45 risks about $2 to make a move back to $52.",
   rsi: "RSI hits 78 after five up days and the stock is $60. Buying now means chasing. Waiting for RSI to cool to the 50s, perhaps a pullback to $57, gives a better entry and a closer stop.",
   macd: "MACD is above its signal line but the gap has shrunk for three days while price keeps rising. That fade often shows up before a pause. Tighten your stop or take part of the profit.",
@@ -144,3 +148,5 @@ export const WORKED: Record<string, string> = {
   short: "You short 100 shares at $20 with a stop at $21: the risk is $100. If a takeover pushes it to $35 overnight, the loss is $1,500. A short has no cap, so the stop and the size matter more than on a long.",
   tlh: "You hold a stock down $1,200 and sell it, then buy a similar ETF the same day. The loss offsets other gains, and you stay invested. Buying the same stock within 30 days before or after the sale would disallow the loss.",
 };
+
+export const WORKED: Record<string, string> = { ...BASE_WORKED, ...MORE_WORKED };
