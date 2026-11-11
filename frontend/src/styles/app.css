@@ -906,3 +906,43 @@ body { background: var(--ground); }
 .drawer .ncard-top .tickers { display: flex; flex-wrap: nowrap; gap: 4px; min-width: 0; overflow: hidden; flex: 0 1 auto; }
 .drawer .ncard-top .tickers > * { flex: 0 0 auto; }
 .drawer .ncard-top .lbl { flex: 0 0 auto; }
+
+/* ===== always-on chat, bottom right ===== */
+.chatdock { position: fixed; right: 20px; bottom: 20px; z-index: 70; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; pointer-events: none; }
+.chatdock > * { pointer-events: auto; }
+.chatdock-fab { width: 58px; height: 58px; border-radius: 50%; border: 0; cursor: pointer; display: grid; place-items: center; color: #fff; background-image: linear-gradient(135deg, #6f5cff, #a06bff); box-shadow: 0 14px 30px -10px rgba(80,50,200,.7), 0 0 0 4px color-mix(in srgb, #6f5cff 18%, transparent); transition: transform .15s, box-shadow .15s; }
+.chatdock-fab:hover { transform: translateY(-2px) scale(1.04); }
+.chatdock-panel { width: min(420px, calc(100vw - 24px)); height: min(640px, calc(100vh - 120px)); display: flex; flex-direction: column; border-radius: 20px; background: var(--card); border: 1px solid var(--border); box-shadow: 0 30px 70px -18px rgba(20,10,60,.5); overflow: hidden; animation: rise .18s ease; }
+.chatdock-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; color: #fff; background-image: linear-gradient(115deg, #053b46, #0b6b73 55%, #14a39a); }
+.chatdock-head b { display: block; font-size: 16px; letter-spacing: -0.01em; }
+.chatdock-head .lbl { color: rgba(255,255,255,.8); font-size: 12px; }
+.chatdock-head .btn { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.3); box-shadow: none; }
+.chatdock-log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--ground); }
+.chatdock-hello p { margin: 0 0 10px; color: var(--soft); line-height: 1.5; font-size: 14px; }
+.chatdock-hello code { background: var(--raised); padding: 1px 6px; border-radius: 6px; font-size: 12.5px; }
+.chatdock .starters { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.chatdock .chip-btn { text-align: left; padding: 7px 12px; font-size: 13px; border-radius: 12px; }
+.chatdock-msg { display: flex; flex-direction: column; gap: 4px; }
+.chatdock-msg.user { align-items: flex-end; }
+.chatdock-msg .bubble { margin: 0; max-width: 92%; padding: 9px 13px; border-radius: 16px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+.chatdock-msg .bubble.assistant { background: var(--card); border: 1px solid var(--border); border-bottom-left-radius: 5px; }
+.chatdock-msg .bubble.user { background-image: linear-gradient(135deg, #6f5cff, #a06bff); color: #fff; border-bottom-right-radius: 5px; }
+.chatdock-msg.notice .bubble { background: transparent; border: 0; color: var(--muted); font-size: 12.5px; padding: 0; }
+.saved-chip { align-self: flex-start; font-size: 11.5px; font-weight: 650; padding: 2px 9px; border-radius: 999px; color: var(--up); background: color-mix(in srgb, var(--up) 14%, transparent); border: 1px solid color-mix(in srgb, var(--up) 35%, transparent); }
+.chatdock-save { align-self: flex-start; border: 0; background: none; color: var(--accent); font: 600 12px var(--font-text); cursor: pointer; padding: 2px 4px; }
+.chatdock-save:hover { text-decoration: underline; }
+.chatdock-draft { display: flex; flex-direction: column; gap: 6px; width: 92%; }
+.chatdock-draft textarea { width: 100%; resize: vertical; padding: 8px 10px; border-radius: 10px; border: 1.5px solid color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--card); color: var(--text); font: 14px var(--font-text); }
+.chatdock-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--card); }
+.chatdock-form input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 12px; border: 1.5px solid color-mix(in srgb, var(--accent) 25%, var(--border)); background: var(--ground); color: var(--text); font: 14.5px var(--font-text); }
+.chatdock-form input:focus { outline: none; border-color: #7a66ff; box-shadow: 0 0 0 3px color-mix(in srgb, #7a66ff 22%, transparent); }
+.chatdock-note { margin: 0; padding: 0 14px 10px; font-size: 11px; line-height: 1.4; background: var(--card); }
+.chatdock .note.down { margin: 0 12px 8px; }
+@media (max-width: 600px) { .chatdock { right: 12px; bottom: 12px; } .chatdock-panel { height: min(78vh, 640px); } }
+
+/* learn: my notes */
+.note-form { display: flex; gap: 8px; }
+.note-form input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--card); color: var(--text); font: inherit; }
+.note-row { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border-radius: 12px; background: var(--raised); }
+.note-row p { margin: 0; line-height: 1.5; }
+.note-row .lbl { display: block; margin-top: 2px; }

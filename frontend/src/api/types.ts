@@ -450,3 +450,11 @@ export interface MarketRow {
   price: Money;
   change_pct: Percent | null;
 }
+
+export interface LearningNote {
+  id: number;
+  created_at: string;
+  text: string;
+  symbol: string | null;
+  source: string;
+}

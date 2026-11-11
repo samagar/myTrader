@@ -332,36 +332,84 @@ class ChatTurn(BaseModel):
 
 
 class ChatBody(BaseModel):
-    symbol: str
+    symbol: str | None = Field(None, max_length=12)
     signal_id: int | None = None
     messages: list[ChatTurn] = Field(max_length=40)
 
 
+def _pct(part: Decimal | None, base: Decimal | None) -> float | None:
+    if part is None or base is None or base == 0:
+        return None
+    return round(float(part / abs(base) * 100), 2)
+
+
+async def _chat_context(container) -> dict[str, Any]:
+    """What Sonnet may see about your trading. Real positions are symbol, direction and percent
+    only: never account numbers, dollar amounts or share counts."""
+    ctx: dict[str, Any] = {}
+    try:
+        paper = to_json(await _paper_view(container))
+        ctx["practice_account"] = {
+            "note": "pretend money kept inside this app",
+            "start_balance": paper["start_balance"], "equity": paper["equity"],
+            "open_trades": [{k: t[k] for k in ("symbol", "side", "style", "entry", "stop", "target", "pnl")} for t in paper["open"]][:15],
+            "recent_closed": [{k: t[k] for k in ("symbol", "side", "style", "state", "r_multiple", "pnl")} for t in paper["closed"]][:12],
+        }
+    except Exception:  # noqa: BLE001 - context is a bonus; the chat still works without it
+        pass
+    try:
+        view = container.portfolio.view()
+        ctx["real_positions"] = [
+            {"symbol": p.symbol, "direction": "short" if p.qty < 0 else "long",
+             "day_move_pct": _pct(p.day_pnl, None if p.market_value is None or p.day_pnl is None else p.market_value - p.day_pnl),
+             "total_return_pct": _pct(p.total_pnl, None if p.market_value is None or p.total_pnl is None else p.market_value - p.total_pnl)}
+            for p in (view.positions if view else [])
+        ][:25]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ctx["watchlist"] = container.watchlist.symbols()[:30]
+        if container.morning is not None:
+            picks = to_json(container.morning.view()).get("picks", [])
+            ctx["todays_ideas"] = [{k: e.get(k) for k in ("symbol", "side", "style", "conviction")} for e in picks[:10]]
+        ctx["recent_learnings"] = [n["text"] for n in container.learning.notes(8)]
+    except Exception:  # noqa: BLE001
+        pass
+    return ctx
+
+
 @router.post("/chat")
 async def chat(request: Request, body: ChatBody) -> Any:
-    """Follow-up questions to Sonnet about one stock, with the dashboard's facts as context."""
+    """Questions for Sonnet, with your trading context. A ticker adds that stock's facts."""
     container = _container(request)
     why = container.chat.available()
     if why:
         raise HTTPException(409, detail=why)
-    symbol = body.symbol.upper()
-    facts: dict[str, Any] = {"symbol": symbol, "today": container.clock().astimezone(NY).date().isoformat()}
-    info = await yahoo_search.info(symbol)
-    if info:
-        facts["company"] = {k: info.get(k) for k in ("name", "sector", "market_cap", "pe", "beta", "high_52w", "low_52w", "price")}
-    service = container.morning
-    if service is not None:
-        analysed = service.analysed(symbol)
-        tech = await service.technicals(symbol)
-        if analysed:
-            facts["morning_list"] = {k: analysed[k] for k in ("side", "style", "conviction", "why", "against", "news_lean")}
-        if tech:
-            facts["daily_chart"] = {
-                "as_of": tech.as_of, "close": tech.close, "support_20d": tech.support, "resistance_20d": tech.resistance,
-                "typical_move_pct": tech.atr_pct,
-                "readings": [f"{r.name}: {r.value} ({r.stance}) - {r.note}" for r in tech.readings],
-            }
-        facts["headlines"] = [f"{h.ts:%b %d} [{h.lean}] {h.title}" for h in (await service.symbol_headlines(symbol))[:6]]
+    facts: dict[str, Any] = {"today": container.clock().astimezone(NY).date().isoformat()}
+    facts.update(await _chat_context(container))
+    symbol = body.symbol.upper() if body.symbol else None
+    if symbol:
+        facts["focus_symbol"] = symbol
+        info = await yahoo_search.info(symbol)
+        if info:
+            facts["company"] = {k: info.get(k) for k in ("name", "sector", "market_cap", "pe", "beta", "high_52w", "low_52w", "price")}
+        service = container.morning
+        if service is not None:
+            analysed = service.analysed(symbol)
+            try:
+                tech = await service.technicals(symbol)
+                heads = await service.symbol_headlines(symbol)
+            except ProviderError:
+                tech, heads = None, []
+            if analysed:
+                facts["morning_list"] = {k: analysed[k] for k in ("side", "style", "conviction", "why", "against", "news_lean")}
+            if tech:
+                facts["daily_chart"] = {
+                    "as_of": tech.as_of, "close": tech.close, "support_20d": tech.support, "resistance_20d": tech.resistance,
+                    "typical_move_pct": tech.atr_pct,
+                    "readings": [f"{r.name}: {r.value} ({r.stance}) - {r.note}" for r in tech.readings],
+                }
+            facts["headlines"] = [f"{h.ts:%b %d} [{h.lean}] {h.title}" for h in heads[:6]]
     if body.signal_id is not None:
         s = _signal(container, body.signal_id)
         facts["live_trade"] = {
@@ -369,10 +417,38 @@ async def chat(request: Request, body: ChatBody) -> Any:
             "stop": s.stop, "target": s.target, "reward_to_risk": s.reward_risk, "score": s.score,
             "state": s.state, "last_price": s.last_price, "checklist": [c["text"] for c in s.checklist],
         }
-    answer = await container.chat.reply(to_json(facts), [t.model_dump() for t in body.messages])
-    if answer is None:
+    result = await container.chat.reply(
+        to_json(facts), [t.model_dump() for t in body.messages], general=True,
+        save=lambda text, sym: container.learning.add_note(text, sym or symbol, "chat"),
+    )
+    if result is None:
         raise HTTPException(502, detail="Sonnet couldn't answer that. Try again.")
-    return {"reply": answer}
+    return {"reply": result.text, "saved": to_json(result.saved)}
+
+
+class NoteBody(BaseModel):
+    text: str = Field(min_length=1, max_length=600)
+    symbol: str | None = Field(None, max_length=12)
+
+
+@router.get("/learn/notes")
+async def learn_notes(request: Request) -> Any:
+    return to_json(_container(request).learning.notes())
+
+
+@router.post("/learn/notes")
+async def learn_note_add(request: Request, body: NoteBody) -> Any:
+    try:
+        return to_json(_container(request).learning.add_note(body.text, body.symbol, "manual"))
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+
+
+@router.delete("/learn/notes/{note_id}")
+async def learn_note_delete(request: Request, note_id: int) -> Any:
+    if not _container(request).learning.delete_note(note_id):
+        raise HTTPException(404, detail="No such note.")
+    return {"ok": True}
 
 
 @router.get("/accounts")

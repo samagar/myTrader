@@ -76,6 +76,12 @@ See [the results](docs/backtests/2026-11-06-first-run.md) and [the retest with l
 - **Second opinions are optional.** Add `ANTHROPIC_API_KEY` to `.env` for Sonnet reviews of signals
   scoring 80 or more, up to 20 a day. They send market facts only, never account numbers, equity or
   position size, and every call shows in Settings under AI usage.
+- **The chat in the bottom-right corner** (needs `ANTHROPIC_API_KEY`) answers questions about today's ideas,
+  your practice trades, what you have learned, the stock you are looking at, or anything else. It sees your
+  practice trades (pretend money) and your open positions as symbol, direction and percent move only: never
+  dollar amounts, share counts or account numbers. Ask it to "record a learning: ..." (or type `/learn ...`,
+  which works without a key) and the note appears in Learn, under Learning, where you can delete it. Saving a
+  note is the only thing it can do.
 - **Real fills aren't matched yet.** "I took it" records your choice. Matching your actual fills
   needs Robinhood's trade history, which is one more read tool and a one-time capture:
   `.venv/bin/python -m spikes.capture_fills`.

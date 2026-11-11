@@ -3,8 +3,8 @@ import { SearchField } from "../components/SearchField";
 import { LessonDiagram } from "../components/LearnDiagrams";
 import { TradeLessons } from "../components/TradeLessons";
 import { TrackRecord } from "../components/TrackRecord";
-import { sendJson, usePoll } from "../api/client";
-import type { LearningDay, MorningView, PaperRow, PaperView } from "../api/types";
+import { ApiError, getJson, request, sendJson, usePoll } from "../api/client";
+import type { LearningDay, LearningNote, MorningView, PaperRow, PaperView } from "../api/types";
 import { formatMoney } from "../lib/format";
 import { CONCEPT } from "../lib/concepts";
 import { LESSONS, WORKED, lessonOfTheDay, type Lesson } from "../lib/lessons";
@@ -107,10 +107,60 @@ function LogDetail({ history, titleOf }: { history: LearningDay[]; titleOf: (id:
   );
 }
 
+function NotesDetail({ notes, onAdd, onDelete, error }: { notes: LearningNote[]; onAdd: (text: string) => Promise<void>; onDelete: (id: number) => void; error: string | null }) {
+  const [text, setText] = useState("");
+  return (
+    <article className="stack learn-article" aria-label="My learning notes">
+      <h2 className="hero-title">My learning notes</h2>
+      <p className="lead">What you have learned from trading. Add one here, or tell the chat in the corner to record it.</p>
+      <form className="note-form" onSubmit={(e) => { e.preventDefault(); const t = text.trim(); if (t) void onAdd(t).then(() => setText("")); }}>
+        <input aria-label="New learning" placeholder="e.g. I lose money when I chase the first candle" value={text} maxLength={600} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="btn btn-primary" disabled={!text.trim()}>Add</button>
+      </form>
+      {error && <p className="note down" role="alert">{error}</p>}
+      {notes.length === 0 && <p className="lbl">Nothing recorded yet.</p>}
+      <ul className="plain stack tight">
+        {notes.map((n) => (
+          <li key={n.id} className="note-row">
+            <div>
+              <p>{n.text}</p>
+              <span className="lbl">{new Date(n.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}{n.symbol ? ` · ${n.symbol}` : ""}{n.source === "chat" ? " · from chat" : ""}</span>
+            </div>
+            <button type="button" className="btn btn-sm" aria-label={`Delete note: ${n.text}`} onClick={() => onDelete(n.id)}>Delete</button>
+          </li>
+        ))}
+      </ul>
+    </article>
+  );
+}
+
 export function Learn() {
   const view = usePoll<MorningView>("/api/morning", 60_000);
   const log = usePoll<LearningDay[]>("/api/learn", 300_000);
   const paper = usePoll<PaperView>("/api/paper", 60_000);
+  const polledNotes = usePoll<LearningNote[]>("/api/learn/notes", 10_000);
+  const [localNotes, setLocalNotes] = useState<LearningNote[] | null>(null);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  useEffect(() => setLocalNotes(null), [polledNotes]);
+  const notes = localNotes ?? polledNotes ?? [];
+  const addNote = async (text: string) => {
+    setNoteError(null);
+    try {
+      await sendJson<LearningNote>("POST", "/api/learn/notes", { text });
+      setLocalNotes(await getJson<LearningNote[]>("/api/learn/notes"));
+    } catch (e) {
+      setNoteError(e instanceof ApiError ? e.messages.join(" ") : "Couldn't save that. Try again.");
+    }
+  };
+  const deleteNote = async (id: number) => {
+    setNoteError(null);
+    try {
+      await request(`/api/learn/notes/${id}`, { method: "DELETE" });
+      setLocalNotes(await getJson<LearningNote[]>("/api/learn/notes"));
+    } catch {
+      setNoteError("Couldn't delete that. Try again.");
+    }
+  };
   const [tag, setTag] = useState<Tag>("All");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
@@ -141,6 +191,8 @@ export function Learn() {
     }));
     const closed = [...(paper?.closed ?? [])].sort((a, b) => (b.closed_at ?? "").localeCompare(a.closed_at ?? "")).slice(0, 40);
     const learning: Item[] = [
+      { id: "learn:notes", tag: "Learning", title: "My learning notes", sub: notes.length === 0 ? "Record what you learn here, or through the chat." : `${notes.length} saved. Newest: ${notes[0].text}`,
+        search: `my learning notes ${notes.map((n) => n.text).join(" ")}`, detail: <NotesDetail notes={notes} onAdd={addNote} onDelete={deleteNote} error={noteError} /> },
       { id: "learn:scorecard", tag: "Learning", title: "Practice scorecard", sub: "Which kinds of trade have paid, and a rule idea.", search: "practice scorecard rule trades teach", detail: <TradeLessons /> },
       { id: "learn:record", tag: "Learning", title: "Track record", sub: "Win rate and R for the engine, you, and each setup.", search: "track record setups win rate", detail: <TrackRecord /> },
       { id: "learn:log", tag: "Learning", title: "Daily log", sub: `${history.length} ${history.length === 1 ? "day" : "days"} of lessons saved with real examples.`, search: "daily log history", detail: <LogDetail history={history} titleOf={titleOf} /> },
@@ -155,7 +207,7 @@ export function Learn() {
     ];
     return [...lessons, ...learning];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, paper, history, today.id]);
+  }, [view, paper, history, today.id, notes, noteError]);
 
   const q = query.trim().toLowerCase();
   const shown = items.filter((i) => (tag === "All" || i.tag === tag) && (!q || `${i.title} ${i.search}`.toLowerCase().includes(q)));

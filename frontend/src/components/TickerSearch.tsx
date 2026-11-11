@@ -1,4 +1,4 @@
-import { AskSonnet } from "./AskSonnet";
+import { useChatFocus } from "./ChatFocus";
 import { SearchField } from "./SearchField";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, request, sendJson } from "../api/client";
@@ -21,7 +21,7 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLElement>(null);
   const check = useLiveCheck(symbol);
-  const [chat, setChat] = useState(false);
+  useChatFocus(symbol);
   useEffect(() => {
     let live = true;
     setView(null);
@@ -122,12 +122,6 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
                 <div key={n.url} className="news-item"><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><span className="meta"><span className={`lean ${n.lean}`}>{n.lean}</span><span>{n.source}</span></span></div>
               ))}
             </div>
-          </div>
-        )}
-        {v && (
-          <div className="chat-dock">
-            {chat && <div className="chat-pop"><AskSonnet symbol={symbol} /></div>}
-            <button type="button" className="chat-fab" aria-expanded={chat} aria-label={chat ? "Close chat" : `Ask Sonnet about ${symbol}`} onClick={() => setChat((c) => !c)}>{chat ? "✕" : "💬"}</button>
           </div>
         )}
       </section>

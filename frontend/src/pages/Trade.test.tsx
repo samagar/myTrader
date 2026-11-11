@@ -119,13 +119,11 @@ describe("page", () => {
     expect(await within(modal).findByText("The market is closed.")).toBeInTheDocument();
   });
 
-  test("Ask Sonnet is a chat icon that opens a popup", async () => {
+  test("the stock panel has no chat of its own: Sonnet lives in the corner of every page", async () => {
     render(<Trade live={live()} />);
     const t = await top();
     fireEvent.click(within(t).getByRole("button", { name: /AAA buy day/ }));
     const modal = await screen.findByRole("dialog", { name: "AAA details" });
-    expect(within(modal).queryByRole("log")).toBeNull();
-    fireEvent.click(await within(modal).findByRole("button", { name: "Ask Sonnet about AAA" }));
-    expect(within(modal).getByRole("region", { name: "Ask Sonnet about AAA" })).toBeInTheDocument();
+    expect(within(modal).queryByRole("button", { name: /Ask Sonnet/ })).toBeNull();
   });
 });

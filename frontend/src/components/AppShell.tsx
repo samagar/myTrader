@@ -1,3 +1,5 @@
+import { ChatDock } from "./ChatDock";
+import { ChatFocusProvider } from "./ChatFocus";
 import { useEffect, useState } from "react";
 import type { LiveState, StatusView } from "../api/types";
 import { Learn } from "../pages/Learn";
@@ -100,6 +102,8 @@ export function AppShell({ live }: { live: LiveState }) {
   const pill = sourcePill(live.connected, live.status);
 
   return (
+    <ChatFocusProvider>
+      {(focus) => (
     <div className="shell">
       <header className="topbar">
         <span className="brand">myTrader</span>
@@ -142,6 +146,9 @@ export function AppShell({ live }: { live: LiveState }) {
       </div>
       {watch && <WatchlistModal onClose={() => setWatch(false)} onOpen={setSymbol} />}
       {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}
+      <ChatDock tab={tab} symbol={focus} />
     </div>
+      )}
+    </ChatFocusProvider>
   );
 }
