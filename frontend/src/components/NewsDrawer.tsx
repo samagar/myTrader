@@ -30,7 +30,17 @@ function loadRead(): string[] {
   }
 }
 
-function Card({ n, read, onRead }: { n: NewsItem; read: boolean; onRead: (id: string, on: boolean) => void }) {
+const CheckIcon = () => (
+  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+);
+const UndoIcon = () => (
+  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 010 12h-3" /></svg>
+);
+const OpenIcon = () => (
+  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>
+);
+
+function Card({ n, read, onRead, compact }: { n: NewsItem; read: boolean; onRead: (id: string, on: boolean) => void; compact: boolean }) {
   return (
     <article className="ncard" data-cat={n.category} data-read={read}>
       <div className="ncard-top">
@@ -50,8 +60,14 @@ function Card({ n, read, onRead }: { n: NewsItem; read: boolean; onRead: (id: st
           </span>
         ) : <span />}
         <span className="ncard-actions">
-          <button type="button" className="btn btn-sm" onClick={() => onRead(idOf(n), !read)} aria-label={`${read ? "Mark unread" : "Mark read"}: ${n.title}`}>{read ? "↺ Unread" : "✓ Read"}</button>
-          <a className="know btn btn-sm btn-primary" href={n.url} target="_blank" rel="noopener noreferrer" onClick={() => onRead(idOf(n), true)}>Know more ↗</a>
+          <button type="button" className={`btn btn-sm${compact ? " icon-only" : ""}`} onClick={() => onRead(idOf(n), !read)}
+            aria-label={`${read ? "Mark unread" : "Mark read"}: ${n.title}`} title={read ? "Mark unread" : "Mark read"}>
+            {compact ? (read ? <UndoIcon /> : <CheckIcon />) : read ? "↺ Unread" : "✓ Read"}
+          </button>
+          <a className={`know btn btn-sm btn-primary${compact ? " icon-only" : ""}`} href={n.url} target="_blank" rel="noopener noreferrer"
+            onClick={() => onRead(idOf(n), true)} aria-label={`Know more: ${n.title}`} title="Know more">
+            {compact ? <OpenIcon /> : "Know more ↗"}
+          </a>
         </span>
       </div>
     </article>
@@ -111,7 +127,7 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
         {items === null && <p className="lbl">Loading…</p>}
         {items?.length === 0 && <p className="lbl">{searching ? "Nothing saved matches." : "No recent headlines."}</p>}
         {items && items.length > 0 && visible.length === 0 && <p className="lbl">You're all caught up.</p>}
-        {visible.map((n) => <Card key={idOf(n)} n={n} read={readSet.has(idOf(n))} onRead={mark} />)}
+        {visible.map((n) => <Card key={idOf(n)} n={n} read={readSet.has(idOf(n))} onRead={mark} compact={!big} />)}
       </div>
       {hidden > 0 && (
         <button type="button" className="btn btn-sm read-toggle" onClick={() => setShowRead(!showRead)}>
