@@ -618,3 +618,6 @@ h1 { font-size: 26px; font-weight: 800; background: linear-gradient(90deg, var(-
 .chip-button[aria-pressed="true"] { background-image: linear-gradient(135deg, var(--accent), #8a63d2); border-color: transparent; color: #fff; }
 .today-strip .tile, .card { background-image: linear-gradient(160deg, color-mix(in srgb, var(--accent) 7%, var(--card)), var(--card) 60%); }
 .toolbar .cal-toggle { background-image: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, var(--card)), var(--card)); }
+.legend, .legend.lbl { font-size: 15.5px; gap: 8px 14px; color: var(--text); }
+.legend b { font-weight: 700; }
+.legend .swatch { width: 15px; height: 15px; }
