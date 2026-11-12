@@ -5,9 +5,8 @@
 #   scripts/launchd.sh restart     stop and start it (after code changes)
 #   scripts/launchd.sh uninstall   stop it and remove the launch agent
 # Logs: ~/Library/Logs/myTrader/app.log
-# bash is the program launchd starts and it does the cd itself: launchd's own WorkingDirectory would
-# be read by launchd, which macOS does not let into ~/Documents or ~/Desktop. caffeinate (keeps the
-# Mac awake) runs beside the app, not around it: a wrapper program would be the one macOS checks.
+# The agent runs scripts/serve.py with the project's Python (not run.sh with bash): macOS lets only
+# programs with Full Disk Access read ~/Documents, and Python and Node are the ones to allow.
 set -eu
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LABEL="com.mytrader.app"
@@ -29,9 +28,7 @@ case "${1:-}" in
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string><string>-c</string>
-    <string>cd "\$1" &amp;&amp; { /usr/bin/caffeinate -i -w \$\$ &amp; } &amp;&amp; exec /bin/bash ./run.sh</string>
-    <string>mytrader</string><string>$ROOT</string>
+    <string>$ROOT/backend/.venv/bin/python</string><string>$ROOT/scripts/serve.py</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

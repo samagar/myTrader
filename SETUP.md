@@ -108,7 +108,7 @@ These are git-ignored on purpose. Recreate or copy them when you move machines:
 macOS stops background jobs from reading `~/Documents`, `~/Desktop` and iCloud folders unless the programs doing the reading have **Full Disk Access**. Two ways out:
 
 - **Keep the repo outside those folders** (for example `~/Developer/myTrader`). Nothing else is needed.
-- **Or grant Full Disk Access** in System Settings, Privacy & Security, Full Disk Access (click +, then press Cmd+Shift+G to type a path). Add `/bin/bash`, the Python the venv uses (`readlink -f backend/.venv/bin/python`) and Node (`readlink -f $(which node)`). Quit and reopen nothing; run `scripts/launchd.sh install` afterwards.
+- **Or grant Full Disk Access** in System Settings, Privacy & Security, Full Disk Access (click +, then press Cmd+Shift+G to type a path). Add the Python the venv uses (`readlink -f backend/.venv/bin/python`) and Node (`readlink -f $(which node)`). The background job runs `scripts/serve.py` with that Python, so bash is not needed. Homebrew upgrades change those paths, so add them again after an upgrade. Then run `scripts/launchd.sh install`.
 
 Check it worked with `scripts/launchd.sh status`: the log should show the servers starting, not "Operation not permitted".
 
