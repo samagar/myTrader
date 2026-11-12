@@ -5,6 +5,9 @@
 #   scripts/launchd.sh restart     stop and start it (after code changes)
 #   scripts/launchd.sh uninstall   stop it and remove the launch agent
 # Logs: ~/Library/Logs/myTrader/app.log
+# bash is the program launchd starts and it does the cd itself: launchd's own WorkingDirectory would
+# be read by launchd, which macOS does not let into ~/Documents or ~/Desktop. caffeinate (keeps the
+# Mac awake) runs beside the app, not around it: a wrapper program would be the one macOS checks.
 set -eu
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LABEL="com.mytrader.app"
@@ -26,10 +29,10 @@ case "${1:-}" in
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/caffeinate</string><string>-i</string>
-    <string>/bin/bash</string><string>$ROOT/run.sh</string>
+    <string>/bin/bash</string><string>-c</string>
+    <string>cd "\$1" &amp;&amp; { /usr/bin/caffeinate -i -w \$\$ &amp; } &amp;&amp; exec /bin/bash ./run.sh</string>
+    <string>mytrader</string><string>$ROOT</string>
   </array>
-  <key>WorkingDirectory</key><string>$ROOT</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>

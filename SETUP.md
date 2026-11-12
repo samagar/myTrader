@@ -103,7 +103,14 @@ These are git-ignored on purpose. Recreate or copy them when you move machines:
 
 ## 10. Always-on (optional)
 
-`scripts/launchd.sh install` runs the app in the background at login, with `status`, `restart` and `uninstall`. It only works if the repo is **not** under `~/Documents` or `~/Desktop` (macOS blocks background access there, even with Full Disk Access). That is another reason to keep the folder in `~/Developer`.
+`scripts/launchd.sh install` runs the app in the background at login, with `status`, `restart` and `uninstall`.
+
+macOS stops background jobs from reading `~/Documents`, `~/Desktop` and iCloud folders unless the programs doing the reading have **Full Disk Access**. Two ways out:
+
+- **Keep the repo outside those folders** (for example `~/Developer/myTrader`). Nothing else is needed.
+- **Or grant Full Disk Access** in System Settings, Privacy & Security, Full Disk Access (click +, then press Cmd+Shift+G to type a path). Add `/bin/bash`, the Python the venv uses (`readlink -f backend/.venv/bin/python`) and Node (`readlink -f $(which node)`). Quit and reopen nothing; run `scripts/launchd.sh install` afterwards.
+
+Check it worked with `scripts/launchd.sh status`: the log should show the servers starting, not "Operation not permitted".
 
 ## 11. Troubleshooting
 
