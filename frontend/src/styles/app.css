@@ -946,3 +946,8 @@ body { background: var(--ground); }
 .note-row { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border-radius: 12px; background: var(--raised); }
 .note-row p { margin: 0; line-height: 1.5; }
 .note-row .lbl { display: block; margin-top: 2px; }
+
+/* practice already placed in this stock */
+.practice-have { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.practice-have b { color: var(--up); margin-right: 4px; }
+.play-trade .practice-action { flex-wrap: wrap; }

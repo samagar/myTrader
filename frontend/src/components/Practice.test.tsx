@@ -16,7 +16,8 @@ test("Practice this sends the plan and reports the fill", async () => {
   render(<PracticeButton symbol="AAPL" side="long" style="day" stop="188.00" target="194.00" source="morning" />);
   fireEvent.click(screen.getByRole("button", { name: "Practice this" }));
   expect(await screen.findByText(/Filled 40 shares at \$190.00/)).toBeInTheDocument();
-  expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ symbol: "AAPL", side: "long", stop: "188.00", source: "morning" });
+  const post = calls.find((c) => c.init?.method === "POST");
+  expect(JSON.parse(String(post?.init?.body))).toMatchObject({ symbol: "AAPL", side: "long", stop: "188.00", source: "morning", again: false });
 });
 
 test("a refusal from the server is shown, not swallowed", async () => {
@@ -24,4 +25,23 @@ test("a refusal from the server is shown, not swallowed", async () => {
   render(<PracticeButton symbol="AAPL" side="long" style="day" stop="188.00" target="194.00" source="morning" />);
   fireEvent.click(screen.getByRole("button", { name: "Practice this" }));
   expect(await screen.findByText(/already past/)).toBeInTheDocument();
+});
+
+test("a stock already in practice says so and the button adds a separate trade", async () => {
+  const { fn, calls } = stubFetch({ "/api/paper": view, "/api/paper/trade": view });
+  vi.stubGlobal("fetch", fn);
+  render(<PracticeButton compact symbol="AAPL" side="long" style="day" stop="188.00" target="194.00" source="search" />);
+  expect(await screen.findByText(/In practice already/)).toBeInTheDocument();
+  expect(screen.getByText(/40 long at \$190.00, stop \$188.00, target \$194.00 \(\+\$20.00\)/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add another" }));
+  await screen.findByText(/Filled/);
+  const post = calls.find((c) => c.init?.method === "POST");
+  expect(JSON.parse(String(post?.init?.body))).toMatchObject({ again: true });
+});
+
+test("another stock is not marked as practiced", async () => {
+  vi.stubGlobal("fetch", stubFetch({ "/api/paper": view }).fn);
+  render(<PracticeButton compact symbol="MSFT" side="long" style="day" stop="1" target="3" source="search" />);
+  expect(await screen.findByRole("button", { name: "Practice" })).toBeInTheDocument();
+  expect(screen.queryByText(/In practice already/)).toBeNull();
 });

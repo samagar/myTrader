@@ -78,3 +78,11 @@ def test_reset_starts_over(book):
     assert v["open"] == [] and v["equity"] == D("30000")
     with pytest.raises(ValueError):
         book.reset(D("5"))
+
+
+def test_a_second_open_trade_in_the_same_stock_needs_again(book):
+    book.open_trade("X", "long", "day", D("50"), D("49"), D("52"), "morning")
+    with pytest.raises(ValueError, match="already have an open"):
+        book.open_trade("X", "long", "day", D("50"), D("49"), D("52"), "morning")
+    second = book.open_trade("X", "long", "day", D("50"), D("49"), D("52"), "morning", again=True)
+    assert second["qty"] > 0

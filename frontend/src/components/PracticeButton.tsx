@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, sendJson } from "../api/client";
+import { ApiError, sendJson, usePoll } from "../api/client";
 import type { PaperView } from "../api/types";
 
 interface Props {
@@ -17,12 +17,17 @@ interface Props {
 export function PracticeButton({ symbol, side, style, stop, target, source, setup, compact }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const polled = usePoll<PaperView>("/api/paper", 30_000);
+  const [latest, setLatest] = useState<PaperView | null>(null);
+  // practice trades already open in this stock, so the user sees it before adding another
+  const existing = (latest ?? polled)?.open.filter((r) => r.symbol === symbol) ?? [];
   const go = async () => {
     setBusy(true);
     setMessage(null);
     try {
-      const view = await sendJson<PaperView>("POST", "/api/paper/trade", { symbol, side, style, stop, target, source, setup: setup ?? null });
-      const row = view.open.find((r) => r.symbol === symbol);
+      const view = await sendJson<PaperView>("POST", "/api/paper/trade", { symbol, side, style, stop, target, source, setup: setup ?? null, again: existing.length > 0 });
+      setLatest(view);
+      const row = view.open.filter((r) => r.symbol === symbol).pop();
       setMessage({
         ok: true,
         text: row
@@ -35,9 +40,21 @@ export function PracticeButton({ symbol, side, style, stop, target, source, setu
       setBusy(false);
     }
   };
+  const label = existing.length ? (compact ? "Add another" : "Practice again") : compact ? "Practice" : "Practice this";
   return (
     <div className="practice-action">
-      <button type="button" className={compact ? "primary" : undefined} onClick={go} disabled={busy} title="Pretend money, live price">{busy ? "Filling…" : compact ? "Practice" : "Practice this"}</button>
+      {existing.length > 0 && (
+        <p className="practice-have" role="status">
+          <b>✓ In practice already</b>
+          {existing.map((r) => (
+            <span key={r.id}>
+              {" "}{r.qty} {r.side === "short" ? "short" : "long"} at ${Number(r.entry).toFixed(2)}, stop ${Number(r.stop).toFixed(2)}, target ${Number(r.target).toFixed(2)}
+              {r.pnl !== null && <> ({Number(r.pnl) >= 0 ? "+" : "−"}${Math.abs(Number(r.pnl)).toFixed(2)})</>}.
+            </span>
+          ))}
+        </p>
+      )}
+      <button type="button" className={compact && !existing.length ? "primary" : undefined} onClick={go} disabled={busy} title={existing.length ? "Adds a separate practice trade in the same stock" : "Pretend money, live price"}>{busy ? "Filling…" : label}</button>
       {!compact && <span className="lbl"> Pretend money, live price</span>}
       {message && <p className={`note ${message.ok ? "up" : "down"}`} role="status">{message.text}</p>}
     </div>

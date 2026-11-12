@@ -515,6 +515,7 @@ class PaperTradeBody(BaseModel):
     target: Decimal
     source: Literal["morning", "trade_now", "search"]
     setup: str | None = Field(None, max_length=40)
+    again: bool = False  # a separate practice trade in a stock that already has one open
 
 
 @router.post("/paper/trade")
@@ -528,7 +529,7 @@ async def paper_trade(request: Request, body: PaperTradeBody) -> Any:
     if price is None:
         raise HTTPException(502, detail="No live price for that ticker right now. Try again.")
     try:
-        container.paper.open_trade(symbol, body.side, body.style, price, body.stop, body.target, body.source, body.setup)
+        container.paper.open_trade(symbol, body.side, body.style, price, body.stop, body.target, body.source, body.setup, body.again)
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from None
     return to_json(await _paper_view(container))

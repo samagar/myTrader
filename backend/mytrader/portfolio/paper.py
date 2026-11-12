@@ -104,8 +104,9 @@ class PaperBook:
     # --- trading ------------------------------------------------------------------------
 
     def open_trade(self, symbol: str, side: str, style: str, price: Decimal, stop: Decimal, target: Decimal,
-                   source: str, setup: str | None = None) -> dict:
-        """Fill at `price`. Refuses a plan whose stop or target sits on the wrong side of it."""
+                   source: str, setup: str | None = None, again: bool = False) -> dict:
+        """Fill at `price`. Refuses a plan whose stop or target sits on the wrong side of it, and a
+        second open trade in the same stock unless `again` says it is meant (a separate lot)."""
         if side not in ("long", "short") or style not in ("day", "swing"):
             raise ValueError("Unknown trade type.")
         sign = 1 if side == "long" else -1
@@ -116,7 +117,7 @@ class PaperBook:
         with session_scope(self._engine) as s:
             start = self._start(s)
             trades = list(s.scalars(select(PaperTrade)))
-            if any(t.state == "open" and t.symbol == symbol for t in trades):
+            if not again and any(t.state == "open" and t.symbol == symbol for t in trades):
                 raise ValueError(f"You already have an open practice trade in {symbol}.")
             realized = sum((t.pnl or Decimal(0) for t in trades if t.state != "open"), Decimal(0))
             invested = sum((t.entry * t.qty for t in trades if t.state == "open"), Decimal(0))
