@@ -45,7 +45,7 @@ export function PracticeButton({ symbol, side, style, stop, target, source, setu
     <div className="practice-action">
       {existing.length > 0 && (
         <p className="practice-have" role="status">
-          <b>✓ In practice already</b>
+          <b>✓ Added in Practice</b>
           {existing.map((r) => (
             <span key={r.id}>
               {" "}{r.qty} {r.side === "short" ? "short" : "long"} at ${Number(r.entry).toFixed(2)}, stop ${Number(r.stop).toFixed(2)}, target ${Number(r.target).toFixed(2)}

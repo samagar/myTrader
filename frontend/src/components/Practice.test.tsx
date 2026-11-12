@@ -31,7 +31,7 @@ test("a stock already in practice says so and the button adds a separate trade",
   const { fn, calls } = stubFetch({ "/api/paper": view, "/api/paper/trade": view });
   vi.stubGlobal("fetch", fn);
   render(<PracticeButton compact symbol="AAPL" side="long" style="day" stop="188.00" target="194.00" source="search" />);
-  expect(await screen.findByText(/In practice already/)).toBeInTheDocument();
+  expect(await screen.findByText(/Added in Practice/)).toBeInTheDocument();
   expect(screen.getByText(/40 long at \$190.00, stop \$188.00, target \$194.00 \(\+\$20.00\)/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add another" }));
   await screen.findByText(/Filled/);
@@ -43,5 +43,5 @@ test("another stock is not marked as practiced", async () => {
   vi.stubGlobal("fetch", stubFetch({ "/api/paper": view }).fn);
   render(<PracticeButton compact symbol="MSFT" side="long" style="day" stop="1" target="3" source="search" />);
   expect(await screen.findByRole("button", { name: "Practice" })).toBeInTheDocument();
-  expect(screen.queryByText(/In practice already/)).toBeNull();
+  expect(screen.queryByText(/Added in Practice/)).toBeNull();
 });
