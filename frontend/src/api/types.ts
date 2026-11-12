@@ -291,6 +291,8 @@ export interface MorningEntry {
   symbol: string;
   side: "buy" | "short" | "watch";
   style: "day" | "swing";
+  setup?: "trend" | "day" | "bounce_short";
+  gap_pct?: string | null;
   conviction: number;
   close: string;
   change_pct: string;

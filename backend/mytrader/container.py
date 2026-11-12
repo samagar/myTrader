@@ -212,7 +212,8 @@ class Container:
             feed = NewsFeed(settings.alpaca_api_key, settings.alpaca_api_secret, c.clock,
                             on_fetch=lambda rows: c.news_store.save(rows, c.clock()))
             return MorningService(
-                Universe(c.engine).load, daily_cache.get, feed, c.watchlist.symbols, c.held_symbols, c.clock
+                Universe(c.engine).load, daily_cache.get, feed, c.watchlist.symbols, c.held_symbols, c.clock,
+                quotes=alpaca.get_quotes,
             )
 
         def make_engine_(c: "Container") -> SignalEngine:

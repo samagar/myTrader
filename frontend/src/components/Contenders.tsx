@@ -11,6 +11,7 @@ export interface Idea {
   symbol: string;
   side: "buy" | "short" | "watch";
   style: "day" | "swing";
+  bounce?: boolean; // oversold downtrend: short the bounce, not the low
   change: string | null;
   conviction: number;
   watched: boolean;
@@ -33,7 +34,7 @@ export function buildIdeas(view: MorningView | null, signals: Signal[] | null): 
   for (const e of [...(view?.picks ?? []), ...(view?.watchlist ?? [])]) {
     if (byKey.has(e.symbol)) continue;
     byKey.set(e.symbol, {
-      symbol: e.symbol, side: e.side, style: e.style, change: e.change_pct,
+      symbol: e.symbol, side: e.side, style: e.style, bounce: e.setup === "bounce_short", change: e.change_pct,
       conviction: e.conviction, watched: watchedSet.has(e.symbol), tag: false,
     });
   }
@@ -46,7 +47,8 @@ export function buildIdeas(view: MorningView | null, signals: Signal[] | null): 
       change: null, conviction: s.score, watched: false, tag: true,
     });
   }
-  return [...byKey.values()].sort((a, b) => Number(b.tag) - Number(a.tag) || b.conviction - a.conviction || a.symbol.localeCompare(b.symbol));
+  // Trade now first, then the server's order: it deals swing, day and bounce ideas out in turn
+  return [...byKey.values()].sort((a, b) => Number(b.tag) - Number(a.tag));
 }
 
 /** While the market is open, run the live rules on the top ideas and note which ones pass. */
@@ -83,11 +85,11 @@ function Pill({ i, top, onOpen }: { i: Idea; top: boolean; onOpen: (s: string) =
   return (
     <li>
       <button type="button" className={`idea-pill${top ? " top" : ""}`} data-side={i.side} onClick={() => onOpen(i.symbol)}
-        title={i.style === "swing" ? "Swing: hold a few days (about 2 to 5 sessions)" : "Day: in and out the same day"}
+        title={i.bounce ? "Bounce short: oversold in a downtrend, so wait for a bounce, then short (2 to 5 sessions)" : i.style === "swing" ? "Swing: hold a few days (about 2 to 5 sessions)" : "Day: in and out the same day"}
         aria-label={`${i.symbol} ${up ? "buy" : "short"} ${i.style}${i.tag ? ", Trade now" : ""}`}>
         <b>{i.symbol}</b>
         <span className={`arrow ${up ? "up" : "down"}`} aria-hidden="true">{up ? "▲" : "▼"}</span>
-        <span className="kind">{i.side === "watch" ? "Watch" : i.style === "swing" ? "Swing" : "Day"}</span>
+        <span className="kind">{i.side === "watch" ? "Watch" : i.bounce ? "Bounce" : i.style === "swing" ? "Swing" : "Day"}</span>
         {i.change !== null && <span className={`chg ${isNegative(i.change) ? "down" : "up"}`}>{formatPct(i.change, { signed: true })}</span>}
         {i.tag && <span className="now-tag">Trade now</span>}
       </button>
@@ -131,7 +133,7 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
       </p>
       <div className="legend" aria-label="Legend">
         <span className="legend-group"><span><span className="swatch buy" /> Buy</span><span><span className="swatch short" /> Short (Short Sell)</span></span>
-        <span className="legend-group"><span><b>Swing</b> (2-5 days)</span><span><b>Long</b> (weeks or more)</span><span><b>Day</b> (Same Day)</span></span>
+        <span className="legend-group"><span><b>Swing</b> (2-5 days)</span><span><b>Long</b> (weeks or more)</span><span><b>Day</b> (Same Day)</span><span><b>Bounce</b> (short the rebound)</span></span>
       </div>
       {view === null && <p className="card lbl">Loading…</p>}
       {view && list.length === 0 && (

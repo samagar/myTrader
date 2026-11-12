@@ -31,6 +31,9 @@ class Technicals:
     support: Decimal  # lowest low of the last 20 sessions
     resistance: Decimal  # highest high of the last 20 sessions
     readings: list[Reading]
+    rel_volume: Decimal = Decimal(1)  # last session's volume vs its 20-session average
+    rsi: Decimal | None = None
+    dollar_volume: Decimal = Decimal(0)  # 20-session average of price x shares
 
 
 def _d(x: float, places: int = 2) -> Decimal:
@@ -150,6 +153,9 @@ def analyze(symbol: str, bars: list[Bar]) -> Technicals | None:
             add("Band squeeze", f"{width:.1f}% wide", NEUTRAL, "The tightest range in 60 days: a big move often follows. Direction unknown until it breaks.")
 
     # volume
+    rel_vol = 1.0
+    if len(vol) >= 21 and sum(vol[-21:-1]):
+        rel_vol = vol[-1] / (sum(vol[-21:-1]) / 20)
     if len(vol) >= 21 and sum(vol[-21:-1]):
         ratio = vol[-1] / (sum(vol[-21:-1]) / 20)
         up_day = c[-1] >= c[-2]
@@ -185,5 +191,6 @@ def analyze(symbol: str, bars: list[Bar]) -> Technicals | None:
     return Technicals(
         symbol=symbol, as_of=bars[-1].ts.date().isoformat(), close=_d(last), change_pct=_d(change),
         tilt=_d(tilt), atr_pct=_d(atr_pct), two_pct_days=_d(two, 0), support=_d(lo20), resistance=_d(hi20),
-        readings=out if leaning or out else out,
+        readings=out if leaning or out else out, rel_volume=_d(rel_vol), rsi=_d(r, 0) if r is not None else None,
+        dollar_volume=_d(sum(a * b for a, b in zip(c[-20:], vol[-20:])) / 20, 0),
     )
