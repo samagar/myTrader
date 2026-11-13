@@ -159,7 +159,7 @@ class Container:
             engine, PaperBook(engine, clock, lambda: Decimal("1"), account=AutoAccount, trade=AutoTrade), client, self.ledger,
             ideas=lambda: self.morning.view() if self.morning else {}, prices=self._autopilot_prices,
             bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
-            market=self._autopilot_market, clock=clock,
+            market=self._autopilot_market, clock=clock, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
         )
         self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
         self._job_lock = asyncio.Lock()  # sync and close_day must never overlap

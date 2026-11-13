@@ -124,7 +124,7 @@ function NotesDetail({ notes, onAdd, onDelete, error }: { notes: LearningNote[];
           <li key={n.id} className="note-row">
             <div>
               <p>{n.text}</p>
-              <span className="lbl">{new Date(n.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}{n.symbol ? ` · ${n.symbol}` : ""}{n.source === "chat" ? " · from chat" : ""}</span>
+              <span className="lbl">{new Date(n.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}{n.symbol ? ` · ${n.symbol}` : ""}{n.source === "chat" ? " · from chat" : n.source === "autopilot" ? " · Autopilot" : ""}</span>
             </div>
             <button type="button" className="btn btn-sm" aria-label={`Delete note: ${n.text}`} onClick={() => onDelete(n.id)}>Delete</button>
           </li>

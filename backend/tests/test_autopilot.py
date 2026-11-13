@@ -29,7 +29,7 @@ class FakeMessages:
         return SimpleNamespace(content=[block], usage=SimpleNamespace(input_tokens=1000, output_tokens=300), stop_reason="tool_use")
 
 
-def build(tmp_path, plan, picks=None, prices=None, key=True):
+def build(tmp_path, plan, picks=None, prices=None, key=True, notes=None):
     e = make_engine(f"sqlite:///{tmp_path}/t.db")
     Base.metadata.create_all(e)
     book = PaperBook(e, lambda: now["t"], lambda: D("1"), account=AutoAccount, trade=AutoTrade)
@@ -46,7 +46,8 @@ def build(tmp_path, plan, picks=None, prices=None, key=True):
     ap = Autopilot(e, book, client, AiLedger(e, Settings(), lambda: now["t"]),
                    ideas=lambda: {"picks": picks if picks is not None else [_pick("AAA"), _pick("BBB", "short", "day", "20")]},
                    prices=get_prices, bars_since=bars_since, notes=lambda: ["wait for the first 15 minutes"],
-                   market=lambda: {"regime": "Choppy"}, clock=lambda: now["t"])
+                   market=lambda: {"regime": "Choppy"}, clock=lambda: now["t"],
+                   learn=(lambda t, sym, src: notes.append((t, sym, src))) if notes is not None else None)
     return ap, msgs
 
 
@@ -157,3 +158,36 @@ async def test_an_order_the_price_has_passed_is_reported_not_placed(tmp_path):
     res = {r["symbol"]: r for r in await ap.execute()}
     assert not res["AAA"]["ok"] and "past" in res["AAA"]["note"]
     assert res["BBB"]["ok"]
+
+
+@pytest.mark.asyncio
+async def test_each_days_decisions_and_a_lesson_are_written_to_learn(tmp_path):
+    now["t"] = datetime(2026, 11, 12, 14, 20, tzinfo=timezone.utc)
+    notes = []
+    plan = {**PLAN, "learning": "Gap-down shorts followed through when volume was heavy."}
+    ap, _ = build(tmp_path, plan, notes=notes)
+    await ap.plan()
+    await ap.execute()
+    texts = [t for t, _, src in notes if src == "autopilot"]
+    assert len(texts) == 2
+    assert "Take the strongest two." in texts[0] and "AAA long swing: Trend with volume." in texts[0] and "BBB short day: Gap down." in texts[0]
+    assert texts[1].startswith("Autopilot lesson 2026-11-12: Gap-down shorts")
+    assert all(len(t) <= 600 for t in texts)
+
+
+@pytest.mark.asyncio
+async def test_results_are_written_once_after_the_close(tmp_path):
+    now["t"] = datetime(2026, 11, 12, 14, 20, tzinfo=timezone.utc)
+    notes = []
+    ap, _ = build(tmp_path, PLAN, notes=notes)
+    await ap.plan()
+    await ap.execute()
+    before = len(notes)
+    now["t"] = datetime(2026, 11, 12, 20, 0, tzinfo=timezone.utc)  # 3:00 pm, market still open
+    await ap._review_due()
+    assert len(notes) == before
+    now["t"] = datetime(2026, 11, 12, 21, 30, tzinfo=timezone.utc)  # 4:30 pm
+    await ap._review_due()
+    await ap._review_due()
+    result = [t for t, _, _ in notes[before:]]
+    assert len(result) == 1 and "result" in result[0] and "AAA long swing" in result[0] and "BBB short day" in result[0]
