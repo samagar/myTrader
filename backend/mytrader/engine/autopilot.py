@@ -50,7 +50,7 @@ SYSTEM = (
     "experiment. The aim is to maximise profit over the next few days and to learn what works, so be "
     "decisive but not reckless. Each morning you get today's idea list (swing, day and bounce-short "
     "setups), live prices, the account, your open positions and how your earlier trades ended. Return "
-    "one plan with submit_plan.\n\n"
+    "one plan by calling the submit_plan tool; reply with nothing else.\n\n"
     "Rules of the game:\n"
     "- Orders are placed by the system at the open at live prices, long or short, any mix of day and "
     "swing trades. You never give share counts: the system sizes each trade to risk about 1% of the "
@@ -266,7 +266,6 @@ class Autopilot:
         try:
             response = await self._client.messages.create(
                 model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM, tools=[PLAN_TOOL],
-                tool_choice={"type": "tool", "name": "submit_plan"},
                 messages=[{"role": "user", "content": json.dumps(facts, default=str)}],
             )
         except anthropic.APIError as exc:

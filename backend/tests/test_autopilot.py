@@ -67,7 +67,7 @@ async def test_plan_is_saved_and_unknown_symbols_are_dropped(tmp_path):
     rec = ap.days()[0]
     assert rec["day"] == DAY and rec["status"] == "planned" and rec["summary"] == "Take the strongest two."
     sent = msgs.calls[0]
-    assert sent["tool_choice"]["name"] == "submit_plan" and "AAA" in sent["messages"][0]["content"]
+    assert sent["tools"][0]["name"] == "submit_plan" and "tool_choice" not in sent and "AAA" in sent["messages"][0]["content"]
 
 
 @pytest.mark.asyncio
