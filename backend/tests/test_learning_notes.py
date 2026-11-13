@@ -36,3 +36,21 @@ def test_chat_context_shares_positions_only_as_symbol_direction_and_percent(demo
         assert set(p) == {"symbol", "direction", "day_move_pct", "total_return_pct"}
     blob = json.dumps(ctx, default=str)
     assert "••••" not in blob and "buying_power" not in blob and "qty" not in blob
+
+
+def test_chat_route_sends_real_positions_to_sonnet_without_a_serialisation_error(demo_client, monkeypatch):
+    """The facts include percentages for held positions; they must go through to_json."""
+    from mytrader.ai.chat import ChatResult
+
+    container = demo_client.app.state.container
+    seen = {}
+
+    async def reply(facts, history, **kw):
+        seen["facts"] = facts
+        return ChatResult("You hold a few names.", [])
+
+    monkeypatch.setattr(container.chat, "reply", reply)
+    monkeypatch.setattr(container.chat, "available", lambda: None)
+    r = demo_client.post("/api/chat", json={"messages": [{"role": "user", "content": "How am I doing?"}]})
+    assert r.status_code == 200 and r.json()["reply"] == "You hold a few names."
+    assert seen["facts"]["real_positions"]

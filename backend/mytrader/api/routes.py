@@ -337,10 +337,10 @@ class ChatBody(BaseModel):
     messages: list[ChatTurn] = Field(max_length=40)
 
 
-def _pct(part: Decimal | None, base: Decimal | None) -> float | None:
+def _pct(part: Decimal | None, base: Decimal | None) -> Decimal | None:
     if part is None or base is None or base == 0:
         return None
-    return round(float(part / abs(base) * 100), 2)
+    return (part / abs(base) * 100).quantize(Decimal("0.01"))
 
 
 async def _chat_context(container) -> dict[str, Any]:
