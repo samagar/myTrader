@@ -3,6 +3,7 @@ import { ChatFocusProvider } from "./ChatFocus";
 import { useEffect, useState } from "react";
 import type { LiveState, StatusView } from "../api/types";
 import { Learn } from "../pages/Learn";
+import { Autopilot } from "../pages/Autopilot";
 import { Booked } from "../pages/Booked";
 import { Portfolio } from "../pages/Portfolio";
 import { Settings } from "../pages/Settings";
@@ -18,6 +19,7 @@ import { WatchlistModal } from "./WatchlistModal";
 const TABS = [
   { id: "trade", label: "Play Trade" },
   { id: "booked", label: "Booked trades" },
+  { id: "autopilot", label: "Autopilot" },
   { id: "portfolio", label: "Portfolio" },
   { id: "learn", label: "Learn" },
   { id: "settings", label: "Settings" },
@@ -70,6 +72,7 @@ function Banners({ live }: { live: LiveState }) {
 function Page({ tab, live }: { tab: TabId; live: LiveState }) {
   if (tab === "trade") return <Trade live={live} />;
   if (tab === "booked") return <Booked live={live} />;
+  if (tab === "autopilot") return <Autopilot />;
   if (tab === "portfolio") return <Portfolio live={live} />;
   if (tab === "learn") return <Learn />;
   if (tab === "settings") return <Settings live={live} />;

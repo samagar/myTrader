@@ -11,7 +11,7 @@ myTrader is a local dashboard: a Python backend (FastAPI, port 8000) and a React
 - Accounts and keys:
   - A **Robinhood** account with the Trading MCP / agentic access enabled (the sign-in below walks you through it).
   - A free **Alpaca** account for market data keys (`ALPACA_API_KEY`, `ALPACA_API_SECRET`). The free plan is fine.
-  - Optional: an **Anthropic API key** for the always-on chat (bottom-right corner) and signal second opinions. Without it the chat still saves `/learn ...` notes.
+  - Optional: an **Anthropic API key** for the always-on chat (bottom-right corner), signal second opinions and the **Autopilot** tab (Sonnet trading its own pretend $20k). Without it the chat still saves `/learn ...` notes, and Autopilot waits.
   - Optional: an **ntfy** topic name for phone alerts.
 
 ## 2. Get the code

@@ -28,6 +28,7 @@ NIGHTLY_AT = time(20, 0)
 NIGHTLY_WINDOW = time(23, 0)
 SCAN_SECOND = 5  # let the finished minute's bar publish first
 POLL_SECONDS = 1.0
+AUTOPILOT_EVERY = timedelta(seconds=60)
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,9 @@ class Scheduler:
 
     async def run_due(self) -> None:
         now = self._clock()
+        autopilot = getattr(self._jobs, "autopilot_job", None)  # plans at 9:15, trades at 9:31, follows stops
+        if autopilot is not None and self._due("autopilot", now, AUTOPILOT_EVERY):
+            self._spawn("autopilot", autopilot, JOB_TIMEOUT)
         if is_market_open(now):
             if self._due("sync", now, SYNC_EVERY):
                 await self._run("sync", self._jobs.tick)

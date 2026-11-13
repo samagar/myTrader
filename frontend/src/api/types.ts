@@ -460,3 +460,33 @@ export interface LearningNote {
   symbol: string | null;
   source: string;
 }
+
+export interface AutopilotResult {
+  action: "open" | "close";
+  symbol: string;
+  ok: boolean;
+  trade_id?: number;
+  qty?: number;
+  entry?: string;
+  side?: "long" | "short";
+  style?: "day" | "swing";
+  note: string;
+}
+
+export interface AutopilotDay {
+  day: string;
+  status: "planned" | "executed" | "skipped" | "failed";
+  summary: string;
+  note: string;
+  plan: { summary?: string; trades?: { symbol: string; side: string; style: string; stop: string; target: string; reason: string }[]; closes?: { symbol: string; reason: string }[] };
+  results: AutopilotResult[];
+  created_at: string;
+  executed_at: string | null;
+}
+
+export interface AutopilotView {
+  enabled: boolean;
+  unavailable: string | null;
+  account: PaperView;
+  days: AutopilotDay[];
+}

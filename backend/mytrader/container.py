@@ -53,7 +53,9 @@ from mytrader.portfolio.accounts import AccountBook
 from mytrader.engine.general_news import GeneralNews
 from mytrader.engine.news import NewsFeed
 from mytrader.engine.learning import LearningLog
-from mytrader.portfolio.paper import PaperBook
+from mytrader.engine.autopilot import Autopilot
+from mytrader.providers.base import ProviderError
+from mytrader.portfolio.paper import AutoAccount, AutoTrade, PaperBook
 from mytrader.engine.news_store import NewsStore
 from mytrader.engine.watchlist import Watchlist
 from mytrader.providers.alpaca_assets import AlpacaAssets
@@ -153,6 +155,12 @@ class Container:
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None
         self.morning = morning(self) if morning else None
+        self.autopilot = Autopilot(
+            engine, PaperBook(engine, clock, lambda: Decimal("1"), account=AutoAccount, trade=AutoTrade), client, self.ledger,
+            ideas=lambda: self.morning.view() if self.morning else {}, prices=self._autopilot_prices,
+            bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
+            market=self._autopilot_market, clock=clock,
+        )
         self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
         self._job_lock = asyncio.Lock()  # sync and close_day must never overlap
         self._runner: asyncio.Task | None = None
@@ -347,6 +355,23 @@ class Container:
     async def movers(self) -> None:
         if self.scanner is not None:
             await self.scanner.movers()
+
+    async def _autopilot_prices(self, symbols: list[str]) -> dict:
+        try:
+            return {s: q.price for s, q in (await self.quote_provider.get_quotes(symbols)).items()} if symbols else {}
+        except ProviderError:
+            return {}
+
+    async def _autopilot_bars(self, symbols: list[str], start: datetime, now: datetime) -> dict:
+        return await self.signal_engine.bars_since(symbols, start, now) if self.signal_engine else {}
+
+    def _autopilot_market(self) -> dict:
+        r = self.regime.last
+        return {"regime": r.label, "reasons": r.reasons[:3], "vix": r.vix, "vix_change_pct": r.vix_change,
+                "sectors_up": r.sectors_up, "leaders": r.leaders, "laggards": r.laggards} if r else {}
+
+    async def autopilot_job(self) -> None:
+        await self.autopilot.tick()
 
     async def premarket(self) -> None:
         if self.scanner is not None:

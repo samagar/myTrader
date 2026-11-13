@@ -610,3 +610,59 @@ async def harvest(request: Request) -> Any:
         return cache[symbol]
 
     return to_json(await harvest_mod.find(lots, sector_of))
+
+
+# --- autopilot: Sonnet trades its own pretend $20k ----------------------------------------------
+
+async def _autopilot_view(container) -> dict:
+    ap = container.autopilot
+    return {
+        "enabled": ap.enabled, "unavailable": ap.unavailable(), "account": await ap.view(),
+        "days": ap.days(14), "ai_budget": to_json(container.ledger.totals()),
+    }
+
+
+@router.get("/autopilot")
+async def autopilot(request: Request) -> Any:
+    return to_json(await _autopilot_view(_container(request)))
+
+
+class AutopilotEnabledBody(BaseModel):
+    enabled: bool
+
+
+@router.post("/autopilot/enabled")
+async def autopilot_enabled(request: Request, body: AutopilotEnabledBody) -> Any:
+    container = _container(request)
+    container.autopilot.set_enabled(body.enabled)
+    return to_json(await _autopilot_view(container))
+
+
+class AutopilotRunBody(BaseModel):
+    phase: Literal["plan", "execute"]
+
+
+@router.post("/autopilot/run")
+async def autopilot_run(request: Request, body: AutopilotRunBody) -> Any:
+    """Run a step now instead of waiting for 9:15 / 9:31 (to try it, or after a missed morning)."""
+    container = _container(request)
+    ap = container.autopilot
+    if body.phase == "plan":
+        why = ap.unavailable()
+        if why:
+            raise HTTPException(409, detail=why)
+        if await ap.plan() is None:
+            raise HTTPException(502, detail="No plan came back. See the day's note, then try again.")
+    else:
+        await ap.execute()
+    return to_json(await _autopilot_view(container))
+
+
+@router.post("/autopilot/reset")
+async def autopilot_reset(request: Request, body: PaperResetBody) -> Any:
+    container = _container(request)
+    try:
+        container.autopilot.reset(body.balance)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return to_json(await _autopilot_view(container))

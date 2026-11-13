@@ -38,7 +38,7 @@ describe("AppShell", () => {
     render(<AppShell live={live()} />);
     const nav = screen.getByRole("navigation", { name: /main/i });
     const names = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
-    expect(names).toEqual(["Play Trade", "Booked trades", "Portfolio", "Learn", "Settings"]);
+    expect(names).toEqual(["Play Trade", "Booked trades", "Autopilot", "Portfolio", "Learn", "Settings"]);
   });
 
   test("tabs switch the page and mark the current one", () => {

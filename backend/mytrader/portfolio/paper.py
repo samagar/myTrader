@@ -24,17 +24,22 @@ MINUTE = timedelta(minutes=1)
 CENT = Decimal("0.01")
 
 
-class PaperAccount(Base):
-    __tablename__ = "paper_account"
-
+class _AccountCols:
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     start_balance: Mapped[Decimal] = mapped_column(DecimalText)
     started_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
-class PaperTrade(Base):
-    __tablename__ = "paper_trade"
+class PaperAccount(_AccountCols, Base):
+    __tablename__ = "paper_account"
 
+
+class AutoAccount(_AccountCols, Base):
+    """The autopilot's own pretend account, kept apart from the one you trade by hand."""
+    __tablename__ = "autopilot_account"
+
+
+class _TradeCols:
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     symbol: Mapped[str] = mapped_column(String)
     side: Mapped[str] = mapped_column(String)  # long | short
@@ -54,11 +59,19 @@ class PaperTrade(Base):
     r_multiple: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
 
 
+class PaperTrade(_TradeCols, Base):
+    __tablename__ = "paper_trade"
+
+
+class AutoTrade(_TradeCols, Base):
+    __tablename__ = "autopilot_trade"
+
+
 def _pnl(side: str, qty: int, entry: Decimal, exit_price: Decimal) -> Decimal:
     return (exit_price - entry) * qty * (1 if side == "long" else -1)
 
 
-def _row(t: PaperTrade, price: Decimal | None) -> dict:
+def _row(t: _TradeCols, price: Decimal | None) -> dict:
     live = None
     if t.state == "open" and price is not None:
         live = _pnl(t.side, t.qty, t.entry, price)
@@ -71,16 +84,18 @@ def _row(t: PaperTrade, price: Decimal | None) -> dict:
 
 
 class PaperBook:
-    def __init__(self, engine: Engine, clock: Callable[[], datetime], risk_pct: Callable[[], Decimal]) -> None:
+    def __init__(self, engine: Engine, clock: Callable[[], datetime], risk_pct: Callable[[], Decimal],
+                 account: type[_AccountCols] = PaperAccount, trade: type[_TradeCols] = PaperTrade) -> None:
         self._engine, self._clock, self._risk_pct = engine, clock, risk_pct
-        Base.metadata.create_all(engine, tables=[PaperAccount.__table__, PaperTrade.__table__])
+        self._A, self._T = account, trade
+        Base.metadata.create_all(engine, tables=[account.__table__, trade.__table__])
 
     # --- account ------------------------------------------------------------------------
 
     def _start(self, s) -> Decimal:
-        acct = s.get(PaperAccount, 1)
+        acct = s.get(self._A, 1)
         if acct is None:
-            acct = PaperAccount(id=1, start_balance=START_BALANCE, started_at=self._clock())
+            acct = self._A(id=1, start_balance=START_BALANCE, started_at=self._clock())
             s.add(acct)
         return acct.start_balance
 
@@ -89,22 +104,23 @@ class PaperBook:
         if not (Decimal("1000") <= balance <= Decimal("10000000")):
             raise ValueError("Pick a balance between $1,000 and $10,000,000.")
         with session_scope(self._engine) as s:
-            for t in s.scalars(select(PaperTrade)):
+            for t in s.scalars(select(self._T)):
                 s.delete(t)
-            acct = s.get(PaperAccount, 1)
+            acct = s.get(self._A, 1)
             if acct is None:
-                s.add(PaperAccount(id=1, start_balance=balance, started_at=self._clock()))
+                s.add(self._A(id=1, start_balance=balance, started_at=self._clock()))
             else:
                 acct.start_balance, acct.started_at = balance, self._clock()
 
     def open_symbols(self) -> list[tuple[str, datetime]]:
         with session_scope(self._engine) as s:
-            return [(t.symbol, t.opened_at) for t in s.scalars(select(PaperTrade).where(PaperTrade.state == "open"))]
+            return [(t.symbol, t.opened_at) for t in s.scalars(select(self._T).where(self._T.state == "open"))]
 
     # --- trading ------------------------------------------------------------------------
 
     def open_trade(self, symbol: str, side: str, style: str, price: Decimal, stop: Decimal, target: Decimal,
-                   source: str, setup: str | None = None, again: bool = False) -> dict:
+                   source: str, setup: str | None = None, again: bool = False,
+                   max_notional: Decimal | None = None) -> dict:
         """Fill at `price`. Refuses a plan whose stop or target sits on the wrong side of it, and a
         second open trade in the same stock unless `again` says it is meant (a separate lot)."""
         if side not in ("long", "short") or style not in ("day", "swing"):
@@ -116,7 +132,7 @@ class PaperBook:
                 f"(${target:.2f}). Skip this one.")
         with session_scope(self._engine) as s:
             start = self._start(s)
-            trades = list(s.scalars(select(PaperTrade)))
+            trades = list(s.scalars(select(self._T)))
             if not again and any(t.state == "open" and t.symbol == symbol for t in trades):
                 raise ValueError(f"You already have an open practice trade in {symbol}.")
             realized = sum((t.pnl or Decimal(0) for t in trades if t.state != "open"), Decimal(0))
@@ -126,9 +142,11 @@ class PaperBook:
             budget = (start + realized) * self._risk_pct() / 100
             qty = int((budget / risk_each).to_integral_value(ROUND_FLOOR))
             qty = min(qty, int((power / price).to_integral_value(ROUND_FLOOR)))
+            if max_notional is not None:
+                qty = min(qty, int((max_notional / price).to_integral_value(ROUND_FLOOR)))
             if qty < 1:
                 raise ValueError("Not enough practice cash for even one share of that.")
-            trade = PaperTrade(
+            trade = self._T(
                 symbol=symbol, side=side, style=style, source=source, setup=setup, qty=qty, entry=price,
                 stop=stop, target=target, risk_usd=(risk_each * qty).quantize(CENT), opened_at=self._clock())
             s.add(trade)
@@ -137,13 +155,13 @@ class PaperBook:
 
     def close_trade(self, trade_id: int, price: Decimal, state: str = "manual", at: datetime | None = None) -> None:
         with session_scope(self._engine) as s:
-            t = s.get(PaperTrade, trade_id)
+            t = s.get(self._T, trade_id)
             if t is None or t.state != "open":
                 raise ValueError("No such open practice trade.")
             self._finish(t, price, state, at or self._clock())
 
     @staticmethod
-    def _finish(t: PaperTrade, price: Decimal, state: str, at: datetime) -> None:
+    def _finish(t: _TradeCols, price: Decimal, state: str, at: datetime) -> None:
         t.state, t.exit_price, t.closed_at = state, price, at
         t.pnl = _pnl(t.side, t.qty, t.entry, price).quantize(CENT)
         t.r_multiple = (t.pnl / t.risk_usd).quantize(Decimal("0.01")) if t.risk_usd else Decimal(0)
@@ -155,7 +173,7 @@ class PaperBook:
         counts, the cautious reading. Returns how many trades ended."""
         now, ended = self._clock(), 0
         with session_scope(self._engine) as s:
-            for t in s.scalars(select(PaperTrade).where(PaperTrade.state == "open")):
+            for t in s.scalars(select(self._T).where(self._T.state == "open")):
                 opened_day = t.opened_at.astimezone(NY).date()
                 last_day = opened_day if t.style == "day" else next_sessions(opened_day, SWING_SESSIONS)[-1]
                 after = t.opened_at.replace(second=0, microsecond=0)
@@ -188,7 +206,7 @@ class PaperBook:
     def view(self, prices: dict[str, Decimal]) -> dict:
         with session_scope(self._engine) as s:
             start = self._start(s)
-            trades = list(s.scalars(select(PaperTrade).order_by(PaperTrade.id.desc())))
+            trades = list(s.scalars(select(self._T).order_by(self._T.id.desc())))
             rows = [_row(t, prices.get(t.symbol)) for t in trades]
         closed = [r for r in rows if r["state"] != "open"]
         open_ = [r for r in rows if r["state"] == "open"]

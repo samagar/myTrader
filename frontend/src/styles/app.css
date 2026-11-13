@@ -951,3 +951,23 @@ body { background: var(--ground); }
 .practice-have { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
 .practice-have b { color: var(--up); margin-right: 4px; }
 .play-trade .practice-action { flex-wrap: wrap; }
+
+/* autopilot page */
+.autopilot h2 { font-size: 15px; margin: 22px 0 8px; }
+.ap-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.ap-head .page-title { margin: 0 0 4px; }
+.ap-head p { margin: 0; max-width: 62ch; }
+.ap-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
+.ap-tiles .tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; }
+.ap-status { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--seg); color: var(--muted); margin-left: 6px; }
+.ap-status.executed { color: var(--up); }
+.ap-status.failed { color: var(--down); }
+.ap-today { margin-top: 18px; padding: 14px 16px; border-radius: 12px; background: var(--tile-bg); box-shadow: var(--tile-shadow); }
+.ap-today h2 { margin-top: 0; }
+.ap-plan { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.ap-days { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ap-scroll { overflow-x: auto; }
+.ap-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ap-table th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 10px 6px 0; white-space: nowrap; }
+.ap-table td { padding: 8px 10px 8px 0; border-top: 1px solid var(--border); vertical-align: top; }
+.ap-why { color: var(--muted); min-width: 220px; }

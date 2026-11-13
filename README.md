@@ -93,3 +93,8 @@ See [the results](docs/backtests/2026-11-06-first-run.md) and [the retest with l
 - Some figures are estimates built from those prices, not Robinhood's own numbers.
 - Not verified yet: realized P&L after a real sell. The one live check returned empty values, so how it reads on a day with sales is untested until a live sell day. Position pagination for accounts with many positions is also untested.
 - Equity, positions and day P&L have not yet been compared against the Robinhood app during market hours.
+
+
+## Autopilot (practice only)
+
+The **Autopilot** tab runs a separate pretend $20,000 account that Sonnet manages. At 9:15 ET on each market day it receives the morning list, live prices, the account and how earlier trades ended, and returns a plan (new trades with stop and target, positions to close). Code sizes every trade (1% of the account at the stop, at most 35% of the account in one position, never more than the cash), fills at live prices from 9:31, and follows stops, targets and day-end closes with real minute bars. Every decision, with Sonnet's reason, is kept on the page. It needs `ANTHROPIC_API_KEY`, uses the same monthly AI budget, and never touches Robinhood. Pause or reset it from the tab.
