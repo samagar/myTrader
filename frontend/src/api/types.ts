@@ -238,6 +238,7 @@ export interface Reading { name: string; value: string; stance: "bull" | "bear" 
 export interface NewsItem {
   id?: string;
   summary?: string;
+  image?: string;
   symbols?: string[];
   title: string;
   source: string;
@@ -490,3 +491,8 @@ export interface AutopilotView {
   account: PaperView;
   days: AutopilotDay[];
 }
+
+export type ChartRange = "1D" | "1W" | "1M" | "3M" | "6M" | "1Y" | "5Y";
+export interface HistoryPoint { t: string; v: number | string }
+export interface MarketHistoryView { symbol: string; range: ChartRange; points: HistoryPoint[] }
+export interface PortfolioHistoryView { range: ChartRange; since: string | null; points: HistoryPoint[] }

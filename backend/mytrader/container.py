@@ -55,6 +55,8 @@ from mytrader.engine.news import NewsFeed
 from mytrader.engine.learning import LearningLog
 from mytrader.engine.autopilot import Autopilot
 from mytrader.providers.base import ProviderError
+from mytrader.portfolio.equity_log import EquityLog
+from mytrader.providers.history import MarketHistory
 from mytrader.portfolio.paper import AutoAccount, AutoTrade, PaperBook
 from mytrader.engine.news_store import NewsStore
 from mytrader.engine.watchlist import Watchlist
@@ -161,6 +163,8 @@ class Container:
             bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
             market=self._autopilot_market, clock=clock, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
         )
+        self.equity_log = EquityLog(engine, clock)
+        self.market_history = MarketHistory()
         self.auth_paused = False  # Robinhood needs a sign-in, so do not poll it
         self._job_lock = asyncio.Lock()  # sync and close_day must never overlap
         self._runner: asyncio.Task | None = None
@@ -322,6 +326,9 @@ class Container:
         elif robinhood is not None and robinhood.state == "live":
             self.monitor.auth_ok()
         if ok:
+            view = self.portfolio.view()
+            if view.equity is not None and is_market_open(self.clock()):
+                self.equity_log.record(view.equity)
             self.accounts.record(self.portfolio.last_accounts, self.portfolio.last_realized_by_account)
             self._start_backfill()
             await self.monitor.evaluate(self.goals_view(), self._today())

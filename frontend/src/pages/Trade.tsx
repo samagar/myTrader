@@ -2,6 +2,7 @@ import { useState } from "react";
 import { usePoll } from "../api/client";
 import type { LiveState, MorningView } from "../api/types";
 import { Contenders } from "../components/Contenders";
+import { MarketPulse } from "../components/MarketPulse";
 import { SymbolPanel, TickerSearch } from "../components/TickerSearch";
 
 export function Trade({ live }: { live: LiveState }) {
@@ -13,6 +14,7 @@ export function Trade({ live }: { live: LiveState }) {
     <main className="page" id="main">
       <div className="toolbar">
         <h1>Play Trade</h1>
+        <MarketPulse />
         <TickerSearch onOpen={setSymbol} />
       </div>
       <div className="stack">

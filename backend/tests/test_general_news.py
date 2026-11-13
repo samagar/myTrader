@@ -50,3 +50,23 @@ def test_html_entities_in_headlines_and_summaries_are_decoded():
     h = parse(xml, "T", now)[0]
     assert h.title == "Fear & Greed"
     assert "S&P" in h.summary
+
+
+def test_story_pictures_come_from_media_tags_and_must_be_https():
+    from datetime import datetime, timezone
+
+    from mytrader.engine.general_news import parse
+    from mytrader.engine.news import _alpaca_image
+
+    xml = """<rss xmlns:media="http://search.yahoo.com/mrss/"><channel>
+    <item><title>With picture</title><link>https://x.test/a</link><pubDate>Fri, 13 Nov 2026 10:00:00 GMT</pubDate>
+      <media:thumbnail url="https://img.test/a.jpg"/></item>
+    <item><title>Insecure picture</title><link>https://x.test/b</link><pubDate>Fri, 13 Nov 2026 10:00:00 GMT</pubDate>
+      <media:content url="http://img.test/b.jpg" medium="image"/></item>
+    <item><title>Plain</title><link>https://x.test/c</link><pubDate>Fri, 13 Nov 2026 10:00:00 GMT</pubDate></item>
+    </channel></rss>"""
+    out = parse(xml, "Test", datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc))
+    assert [h.image for h in out] == ["https://img.test/a.jpg", "", ""]
+    ims = [{"size": "large", "url": "https://i.test/l.jpg"}, {"size": "small", "url": "https://i.test/s.jpg"}]
+    assert _alpaca_image(ims) == "https://i.test/s.jpg"
+    assert _alpaca_image([{"size": "small", "url": "http://i.test/s.jpg"}]) == ""

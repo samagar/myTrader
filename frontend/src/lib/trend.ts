@@ -1,6 +1,6 @@
 import type { MarketRow } from "../api/types";
 
-export interface Trend { tone: "up" | "down" | "flat"; text: string }
+export interface Trend { tone: "up" | "down" | "flat"; text: string; avg: number }
 
 /** One plain-English line on how the market is doing, from the index ETFs' change today. */
 export function marketTrend(rows: MarketRow[]): Trend | null {
@@ -27,5 +27,5 @@ export function marketTrend(rows: MarketRow[]): Trend | null {
   if (vix !== null && Math.abs(vix) >= 3) clauses.push(`fear is ${vix > 0 ? "rising" : "easing"}`);
   const joined = clauses.length > 1 ? `${clauses.slice(0, -1).join(", ")} and ${clauses[clauses.length - 1]}` : clauses[0];
   const second = joined ? `${joined[0].toUpperCase()}${joined.slice(1)}.` : head[0] === "flat" ? "No clear direction yet." : "";
-  return { tone: head[0], text: second ? `${first} ${second}` : first };
+  return { tone: head[0], text: second ? `${first} ${second}` : first, avg };
 }

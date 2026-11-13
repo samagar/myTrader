@@ -7,6 +7,7 @@ import { SymbolPanel } from "../components/TickerSearch";
 import { GroupCard } from "../components/AccountTiles";
 import { DayCalendar } from "../components/DayCalendar";
 import { Goals } from "../components/Goals";
+import { PerformanceChart } from "../components/PerformanceChart";
 import { HoldingsTable } from "../components/HoldingsTable";
 import {
   EstimateTag, MarketNote, ReconnectSteps, SyncNote, dayWords, plural, pnlEstimateReasons, robinhoodIssue, sentence,
@@ -73,6 +74,7 @@ export function Portfolio({ live }: { live: LiveState }) {
               <ReconnectSteps command={status.reconnect_command} />
             </section>
           )}
+          <PerformanceChart />
           <div className="group-row">
             <GroupCard id="grp-all" title="All accounts" g={accounts?.all ?? null} />
             <GroupCard id="grp-day" title="Day trading accounts" g={accounts?.day ?? null} />

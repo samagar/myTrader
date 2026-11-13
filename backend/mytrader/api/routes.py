@@ -1,6 +1,6 @@
 """REST API. Replies go through to_json, so money is a string and unknown is null."""
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import re
 from typing import Any, Literal
@@ -236,7 +236,7 @@ async def technicals(request: Request, symbol: str) -> Any:
 
 def _headline_json(h) -> dict:
     return {"id": h.id, "symbols": h.symbols, "title": h.title, "source": h.source, "url": h.url,
-            "ts": h.ts, "catalyst": h.catalyst, "lean": h.lean, "summary": h.summary}
+            "ts": h.ts, "catalyst": h.catalyst, "lean": h.lean, "summary": h.summary, "image": h.image}
 
 
 NEWS_FEEDS = ("world", "us", "financial", "mine")
@@ -666,3 +666,35 @@ async def autopilot_reset(request: Request, body: PaperResetBody) -> Any:
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from None
     return to_json(await _autopilot_view(container))
+
+
+# --- performance charts -------------------------------------------------------------------------
+
+RANGE_DAYS = {"1W": 7, "1M": 31, "3M": 93, "6M": 186, "1Y": 366, "5Y": 1830}
+
+
+@router.get("/history/market")
+async def history_market(request: Request, symbol: str = Query("SPY", max_length=5),
+                         range: Literal["1D", "1W", "1M", "3M", "6M", "1Y", "5Y"] = "1M") -> Any:
+    """Closing prices of an index fund over a range, for the performance chart."""
+    container = _container(request)
+    rows = await container.market_history.get(symbol.upper(), range)
+    return {"symbol": symbol.upper(), "range": range, "points": [{"t": t, "v": round(v, 4)} for t, v in rows]}
+
+
+@router.get("/history/portfolio")
+async def history_portfolio(request: Request, range: Literal["1D", "1W", "1M", "3M", "6M", "1Y", "5Y"] = "1M") -> Any:
+    """Portfolio value over a range. It only goes back to the first day the app tracked it."""
+    container = _container(request)
+    now = container.clock()
+    view = container.portfolio.view()
+    series = container.equity_log.series(None, view.equity)
+    if range == "1D":
+        if series:
+            last_day = series[-1][0].astimezone(NY).date()
+            series = [(t, v) for t, v in series if t.astimezone(NY).date() == last_day]
+    else:
+        cutoff = now - timedelta(days=RANGE_DAYS[range])
+        series = [(t, v) for t, v in series if t >= cutoff]
+    first = container.equity_log.series(None)
+    return to_json({"range": range, "since": first[0][0] if first else None, "points": [{"t": t, "v": v} for t, v in series]})

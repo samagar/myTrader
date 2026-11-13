@@ -45,6 +45,12 @@ class Headline:
     catalyst: str | None
     lean: str  # bullish | bearish | neutral
     summary: str = ""
+    image: str = ""  # a picture for the story, https only
+
+
+def https_image(url: object) -> str:
+    u = str(url or "").strip()
+    return u if u.startswith("https://") and len(u) <= 500 else ""
 
 
 def classify(title: str) -> tuple[str | None, str]:
@@ -74,6 +80,17 @@ def _short(text: str | None, limit: int = 220) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _alpaca_image(images) -> str:
+    """The story's picture from Alpaca's news, preferring a small size."""
+    best = ""
+    for im in images or []:
+        url = https_image(getattr(im, "url", None) if not isinstance(im, dict) else im.get("url"))
+        size = getattr(im, "size", None) if not isinstance(im, dict) else im.get("size")
+        if url and (size == "small" or not best):
+            best = url
+    return best
+
+
 class NewsFeed:
     """Alpaca's news for a set of symbols, cached for a few minutes."""
 
@@ -101,7 +118,7 @@ class NewsFeed:
             catalyst, lean = classify(n.headline)
             out.append(Headline(str(n.id), [s for s in n.symbols if re.fullmatch(r"[A-Z.\-]{1,6}", s)],
                                 n.headline, n.source or "", n.url or "", n.created_at, catalyst, lean,
-                                _short(n.summary)))
+                                _short(n.summary), _alpaca_image(getattr(n, "images", None))))
         if self._on_fetch:
             try:
                 self._on_fetch(out)

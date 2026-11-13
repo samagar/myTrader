@@ -42,7 +42,7 @@ const OpenIcon = () => (
 
 function Card({ n, read, onRead, compact }: { n: NewsItem; read: boolean; onRead: (id: string, on: boolean) => void; compact: boolean }) {
   return (
-    <article className="ncard" data-cat={n.category} data-read={read}>
+    <article className={`ncard${n.image ? " has-img" : ""}`} data-cat={n.category} data-read={read}>
       <div className="ncard-top">
         <span className="tickers">
           {n.category && <span className="cat-tag" data-cat={n.category}>{LABEL[n.category]}</span>}
@@ -70,6 +70,7 @@ function Card({ n, read, onRead, compact }: { n: NewsItem; read: boolean; onRead
           </a>
         </span>
       </div>
+      {n.image && <img className="ncard-img" src={n.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => { (e.currentTarget.parentElement as HTMLElement).classList.remove("has-img"); e.currentTarget.remove(); }} />}
     </article>
   );
 }

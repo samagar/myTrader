@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
-from mytrader.engine.news import Headline, _short, classify
+from mytrader.engine.news import Headline, _short, classify, https_image
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +42,19 @@ async def _http_get(url: str) -> str:
         return r.text
 
 
+def _item_image(item) -> str:
+    """A picture from media:thumbnail, media:content or an image enclosure, if the feed has one."""
+    for el in item.iter():
+        tag = el.tag.rsplit("}", 1)[-1] if isinstance(el.tag, str) else ""
+        if tag in ("thumbnail", "content", "enclosure"):
+            kind = (el.get("type") or el.get("medium") or "image").lower()
+            if kind.startswith("image"):
+                url = https_image(el.get("url"))
+                if url:
+                    return url
+    return ""
+
+
 def parse(xml_text: str, source: str, now: datetime) -> list[Headline]:
     """Headlines from one RSS document. Documents that declare entities are refused outright."""
     if "<!ENTITY" in xml_text:
@@ -62,7 +75,7 @@ def parse(xml_text: str, source: str, now: datetime) -> list[Headline]:
             continue
         catalyst, lean = classify(title)
         out.append(Headline(hashlib.sha1(link.encode()).hexdigest()[:16], [], title, source, link, ts, catalyst, lean,
-                            _short(item.findtext("description"))))
+                            _short(item.findtext("description")), _item_image(item)))
         if len(out) >= PER_FEED:
             break
     return out
