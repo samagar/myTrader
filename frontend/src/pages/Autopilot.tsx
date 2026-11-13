@@ -101,10 +101,15 @@ export function Autopilot() {
           <ul className="ap-plan">
             {(today.plan.trades ?? []).map((t) => {
               const r = today.results.find((x) => x.action === "open" && x.symbol === t.symbol);
+              const lean = t.style === "day" && !r?.ok; // a day trade's direction comes from the range break
+              const side = r?.ok && r.side ? r.side : t.side;
+              const stop = r?.ok && r.stop ? r.stop : t.stop;
+              const target = r?.ok && r.target ? r.target : t.target;
               return (
                 <li key={t.symbol}>
-                  <b>{t.symbol}</b> <span className={`side ${t.side === "long" ? "buy" : "short"}`}>{t.side === "long" ? "Long" : "Short"}</span> <span className="lbl">{t.style === "swing" ? "Swing" : "Day"} · stop ${Number(t.stop).toFixed(2)} · target ${Number(t.target).toFixed(2)}</span>
-                  {r && (r.ok ? <span className="up"> · {r.qty} shares at ${Number(r.entry).toFixed(2)}</span> : <span className="down"> · not placed: {r.note}</span>)}
+                  <b>{t.symbol}</b> <span className={`side ${side === "long" ? "buy" : "short"}`}>{side === "long" ? "Long" : "Short"}{lean ? " (lean)" : ""}</span> <span className="lbl">{t.style === "swing" ? "Swing" : "Day"}{lean ? "" : ` · stop $${Number(stop).toFixed(2)} · target $${Number(target).toFixed(2)}`}</span>
+                  {r && (r.ok ? <span className="up"> · {r.qty} shares at ${Number(r.entry).toFixed(2)}</span> : r.waiting ? <span className="lbl"> · waiting for the 9:30–9:40 range to break</span> : <span className="down"> · not placed: {r.note}</span>)}
+                  {r?.ok && t.style === "day" && <div className="lbl">{r.note.split(". ")[0]}.</div>}
                   <div className="lbl">{t.reason}</div>
                 </li>
               );

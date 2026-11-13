@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getJson } from "../api/client";
+import { getJson, usePoll } from "../api/client";
 import type { LiveCheckView, MorningView, Signal } from "../api/types";
 import { formatPct, isNegative } from "../lib/format";
 
@@ -80,7 +80,11 @@ function useLiveTags(symbols: string[], marketOpen: boolean): Set<string> {
   return passed;
 }
 
-function Pill({ i, top, onOpen }: { i: Idea; top: boolean; onOpen: (s: string) => void }) {
+export interface OpeningRange { high: string; low: string; price: string | null; state: "above" | "below" | "inside" | "unknown" }
+
+const RANGE_WORDS = { above: "broke up", below: "broke down", inside: "inside range", unknown: "range" } as const;
+
+function Pill({ i, top, range, onOpen }: { i: Idea; top: boolean; range?: OpeningRange; onOpen: (s: string) => void }) {
   const up = i.side === "buy";
   return (
     <li>
@@ -92,6 +96,11 @@ function Pill({ i, top, onOpen }: { i: Idea; top: boolean; onOpen: (s: string) =
         <span className="kind">{i.side === "watch" ? "Watch" : i.bounce ? "Bounce" : i.style === "swing" ? "Swing" : "Day"}</span>
         {i.change !== null && <span className={`chg ${isNegative(i.change) ? "down" : "up"}`}>{formatPct(i.change, { signed: true })}</span>}
         {i.tag && <span className="now-tag">Trade now</span>}
+        {range && (
+          <span className={`orb ${range.state}`} title={`Opening range 9:30–9:40: ${Number(range.low).toFixed(2)} to ${Number(range.high).toFixed(2)}`}>
+            {RANGE_WORDS[range.state]} {Number(range.low).toFixed(2)}–{Number(range.high).toFixed(2)}
+          </span>
+        )}
       </button>
     </li>
   );
@@ -107,6 +116,8 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
   const base = useMemo(() => buildIdeas(view, signals), [view, signals]);
   const topSymbols = useMemo(() => base.filter((i) => i.side !== "watch").slice(0, TOP).map((i) => i.symbol), [base]);
   const passed = useLiveTags(topSymbols, marketOpen);
+  const daySymbols = useMemo(() => base.filter((i) => i.style === "day" && i.side !== "watch").slice(0, 12).map((i) => i.symbol), [base]);
+  const ranges = usePoll<Record<string, OpeningRange>>(marketOpen && daySymbols.length ? `/api/opening-range?symbols=${daySymbols.join(",")}` : "/api/opening-range", 60_000);
   const ideas = useMemo(() => base.map((i) => (passed.has(i.symbol) ? { ...i, tag: true } : i)), [base, passed]);
   const [updated, setUpdated] = useState<string | null>(null);
   useEffect(() => {
@@ -142,13 +153,13 @@ export function Contenders({ view, signals, marketOpen, onOpen }: {
       {top.length > 0 && (
         <div className="stack tight">
           <h3 className="h">Top {top.length} contenders</h3>
-          <ul className="plain idea-grid" aria-label="Top contenders">{top.map((i) => <Pill key={i.symbol} i={i} top onOpen={onOpen} />)}</ul>
+          <ul className="plain idea-grid" aria-label="Top contenders">{top.map((i) => <Pill key={i.symbol} i={i} top range={ranges?.[i.symbol]} onOpen={onOpen} />)}</ul>
         </div>
       )}
       {rest.length > 0 && (
         <div className="stack tight">
           <h3 className="h">The rest</h3>
-          <ul className="plain idea-grid" aria-label="Other ideas">{rest.map((i) => <Pill key={i.symbol} i={i} top={false} onOpen={onOpen} />)}</ul>
+          <ul className="plain idea-grid" aria-label="Other ideas">{rest.map((i) => <Pill key={i.symbol} i={i} top={false} range={ranges?.[i.symbol]} onOpen={onOpen} />)}</ul>
         </div>
       )}
     </section>

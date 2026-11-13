@@ -36,6 +36,11 @@ PLAN_AT = dtime(9, 15)  # idea list and pre-market quotes are ready
 OPEN_AT = dtime(9, 31)  # orders go in once the market has opened
 LATEST_PLAN = dtime(15, 0)  # too late in the day to start a plan
 LATEST_OPEN = dtime(15, 30)
+ORB_AT = dtime(9, 40)  # the first 10 minutes (9:30-9:40) set the opening range
+ORB_UNTIL = dtime(11, 0)  # a day trade whose range has not broken by now is dropped
+ORB_MIN_PCT = Decimal("0.2")  # a range narrower than this share of the price is noise
+ORB_MAX_PCT = Decimal("4")  # wider than this and the stop would be too far away
+ORB_REWARD = Decimal("1.5")  # target is this many times the distance to the stop
 GIVE_UP_NO_IDEAS = dtime(9, 50)  # the morning list was still empty: record a skipped day
 IDEAS = 24
 MAX_NEW = 8
@@ -56,7 +61,11 @@ SYSTEM = (
     "swing trades. You never give share counts: the system sizes each trade to risk about 1% of the "
     "account at your stop, capped by available cash and 35% of the account per position. Trades are "
     "filled in the order you list them, so put your best first; later ones may not fit the cash.\n"
-    "- Day trades are closed by the system at the end of the session; swings are held up to 5 sessions. "
+    "- Swings are entered at the open and held up to 5 sessions. Day trades follow the opening-range rule: "
+    "the system waits for the first 10 minutes (9:30-9:40), then enters only if price breaks above the "
+    "range high (long) or below the range low (short), stops at the other side of the range, targets "
+    "1.5 times the stop distance and closes at the end of the session. For a day trade your side is only "
+    "your lean (the break decides), and your stop and target are used only if the rule cannot run. "
     "Stops and targets close trades automatically.\n"
     "- Only trade symbols in the idea list. Set stop and target yourself (you may adjust the idea's "
     "plan): for a long the stop is below the live price and the target above; for a short the reverse. "
@@ -244,6 +253,8 @@ class Autopilot:
                 return None
         if rec and rec["status"] == "planned" and OPEN_AT <= t < LATEST_OPEN:
             await self.execute()
+        elif rec and rec["status"] == "executed" and ORB_AT <= t < LATEST_OPEN:
+            await self.breakouts()
         return rec["status"] if rec else None
 
     async def plan(self) -> dict | None:
@@ -313,6 +324,8 @@ class Autopilot:
         symbols = sorted({*(t["symbol"] for t in plan["trades"]), *(c["symbol"] for c in plan["closes"] if c["symbol"] in open_by_symbol)})
         prices = await self._prices(symbols) if symbols else {}
         results: list[dict] = []
+        late = self._clock().astimezone(NY).time() >= ORB_UNTIL  # too late to wait for a range: use Sonnet's levels
+        orb: dict[str, dict] = {}
         for c in plan["closes"]:
             row, price = open_by_symbol.get(c["symbol"]), prices.get(c["symbol"])
             if row is None or price is None:
@@ -321,6 +334,11 @@ class Autopilot:
             self.book.close_trade(row["id"], price)
             results.append({"action": "close", "symbol": c["symbol"], "ok": True, "trade_id": row["id"], "note": c["reason"]})
         for t in plan["trades"]:
+            if t["style"] == "day" and not late:
+                orb[t["symbol"]] = {"state": "waiting"}
+                results.append({"action": "open", "symbol": t["symbol"], "ok": False, "waiting": True, "style": "day",
+                                "note": "Waiting for the 9:30-9:40 range to break."})
+                continue
             price = prices.get(t["symbol"])
             if price is None:
                 results.append({"action": "open", "symbol": t["symbol"], "ok": False, "note": "No live price right now."})
@@ -335,9 +353,117 @@ class Autopilot:
             results.append({"action": "open", "symbol": t["symbol"], "ok": True, "trade_id": row["id"], "qty": row["qty"],
                             "entry": str(row["entry"]), "stop": t["stop"], "target": t["target"], "side": t["side"],
                             "style": t["style"], "note": t["reason"]})
-        self._save(day, status="executed", results=results, executed_at=self._clock())
+        self._save(day, status="executed", plan={**plan, "orb": orb} if orb else plan, results=results, executed_at=self._clock())
         self._note_decisions(day, plan, results)
         return results
+
+    # --- day trades: the opening range --------------------------------------------------
+
+    async def breakouts(self) -> list[dict]:
+        """After 9:40, enter each waiting day trade whose price has broken the first 10 minutes' range.
+
+        Long above the range high, short below the range low; the stop is the other side of the range
+        and the target is ORB_REWARD times the stop distance. Direction comes from the break, not from
+        Sonnet's lean. A range that never breaks by ORB_UNTIL means no trade."""
+        now = self._clock()
+        local = now.astimezone(NY)
+        day = local.date().isoformat()
+        rec = self._day(day)
+        if rec is None or rec["status"] != "executed" or local.time() < ORB_AT:
+            return []
+        plan = rec["plan"]
+        orb = plan.get("orb") or {}
+        waiting = [s for s, o in orb.items() if o["state"] == "waiting"]
+        if not waiting:
+            return []
+        start = datetime.combine(local.date(), dtime(9, 30), NY)
+        bars = await self._bars_since(waiting, start, now)
+        prices = await self._prices(waiting)
+        lean = {t["symbol"]: t for t in plan["trades"]}
+        results = rec["results"]
+        changed: list[dict] = []
+        for sym in waiting:
+            o = orb[sym]
+            if "high" not in o:
+                first = [b for b in bars.get(sym, []) if dtime(9, 30) <= b.ts.astimezone(NY).time() < ORB_AT]
+                if len(first) >= 5:  # a few missing minutes are fine; a handful of bars is not a range
+                    o["high"], o["low"] = str(max(b.high for b in first)), str(min(b.low for b in first))
+            outcome = self._enter_on_break(sym, o, prices.get(sym), lean[sym], local.time())
+            if outcome is None:
+                continue
+            for i, r in enumerate(results):
+                if r["action"] == "open" and r["symbol"] == sym and r.get("waiting"):
+                    results[i] = outcome
+            changed.append(outcome)
+        if changed:
+            if not any(o["state"] == "waiting" for o in orb.values()):
+                self._note_orb(day, orb, results, lean)
+            self._save(day, plan={**plan, "orb": orb}, results=results)
+        return changed
+
+    async def opening_ranges(self, symbols: list[str]) -> dict[str, dict]:
+        """Today's 9:30-9:40 range for each symbol and where the price is against it (for the Trade page)."""
+        now = self._clock()
+        local = now.astimezone(NY)
+        if not symbols or local.time() < ORB_AT or not xnys().is_session(local.date().isoformat()):
+            return {}
+        bars = await self._bars_since(symbols, datetime.combine(local.date(), dtime(9, 30), NY), now)
+        prices = await self._prices(symbols)
+        out: dict[str, dict] = {}
+        for sym in symbols:
+            first = [b for b in bars.get(sym, []) if dtime(9, 30) <= b.ts.astimezone(NY).time() < ORB_AT]
+            if len(first) < 5:
+                continue
+            high, low, price = max(b.high for b in first), min(b.low for b in first), prices.get(sym)
+            state = "unknown" if price is None else "above" if price > high else "below" if price < low else "inside"
+            out[sym] = {"high": high, "low": low, "price": price, "state": state}
+        return out
+
+    def _enter_on_break(self, sym: str, o: dict, price: Decimal | None, t: dict, at: dtime) -> dict | None:
+        """Update `o` and return the result row if the symbol is settled for the day, else None."""
+        def done(state: str, note: str, ok: bool = False, **extra) -> dict:
+            o["state"], o["note"] = state, note
+            return {"action": "open", "symbol": sym, "ok": ok, "style": "day", "note": note, **extra}
+
+        if "high" not in o:
+            return done("none", "No minute bars for the opening range, so no trade.") if at >= ORB_UNTIL else None
+        high, low = Decimal(o["high"]), Decimal(o["low"])
+        mid = (high + low) / 2
+        width = (high - low) / mid * 100 if mid else Decimal(0)
+        if width < ORB_MIN_PCT:
+            return done("skipped", f"Range {low:.2f}-{high:.2f} is only {width:.2f}% wide: too narrow to trade.")
+        if width > ORB_MAX_PCT:
+            return done("skipped", f"Range {low:.2f}-{high:.2f} is {width:.1f}% wide: stop would be too far.")
+        if price is None:
+            return done("none", "No live price to judge the break.") if at >= ORB_UNTIL else None
+        if price > high:
+            side, stop = "long", low
+        elif price < low:
+            side, stop = "short", high
+        else:
+            return done("none", f"Price stayed inside {low:.2f}-{high:.2f}: no break, no trade.") if at >= ORB_UNTIL else None
+        risk = abs(price - stop)
+        target = price + risk * ORB_REWARD if side == "long" else price - risk * ORB_REWARD
+        equity = self.book.view({})["equity"]
+        try:
+            row = self.book.open_trade(sym, side, "day", price, stop, target, "morning", self._setup(sym),
+                                       max_notional=equity * MAX_POSITION_PCT / 100)
+        except ValueError as exc:
+            return done("skipped", str(exc))
+        leaned = "with" if (t["side"] == side) else "against"
+        note = f"Broke {'above' if side == 'long' else 'below'} the {low:.2f}-{high:.2f} opening range ({leaned} Sonnet's lean). {t['reason']}"
+        o["side"] = side
+        return done("placed", note, ok=True, trade_id=row["id"], qty=row["qty"], entry=str(row["entry"]),
+                    stop=str(stop), target=str(target.quantize(Decimal("0.01"))), side=side)
+
+    def _note_orb(self, day: str, orb: dict, results: list[dict], lean: dict) -> None:
+        parts = []
+        for sym, o in orb.items():
+            if o["state"] == "placed":
+                parts.append(f"{sym} {o['side']} on the break of {Decimal(o['low']):.2f}-{Decimal(o['high']):.2f}")
+            else:
+                parts.append(f"{sym} no trade ({o.get('note', '')[:80]})")
+        self._write(f"Autopilot {day} opening range (9:30-9:40): " + "; ".join(parts))
 
     # --- the Learn tab -------------------------------------------------------------------
 
@@ -357,7 +483,10 @@ class Autopilot:
         parts = []
         for t in plan["trades"]:
             r = placed.get(t["symbol"])
-            tag = f"{t['symbol']} {t['side']} {t['style']}" if r and r["ok"] else f"{t['symbol']} not placed"
+            if r and r.get("waiting"):
+                tag = f"{t['symbol']} day (direction from the 9:40 range break, lean {t['side']})"
+            else:
+                tag = f"{t['symbol']} {t['side']} {t['style']}" if r and r["ok"] else f"{t['symbol']} not placed"
             parts.append(f"{tag}: {t['reason'][:each]}")
         for c in plan["closes"]:
             parts.append(f"Closed {c['symbol']}: {c['reason'][:each]}")

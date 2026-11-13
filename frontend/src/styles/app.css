@@ -1009,3 +1009,7 @@ circle.perf-line.folio { fill: var(--accent); }
 .perf-cursor { stroke: var(--muted); stroke-width: 1; opacity: .5; }
 .perf-tip { fill: var(--text); font: 600 12px var(--font-text); paint-order: stroke; stroke: var(--card); stroke-width: 4px; }
 .perf-empty { padding: 30px 0; text-align: center; }
+
+.idea-pill .orb { font-size: 11px; color: var(--muted, #8a8f98); white-space: nowrap; }
+.idea-pill .orb.above { color: var(--up, #1a9d5c); }
+.idea-pill .orb.below { color: var(--down, #d64545); }

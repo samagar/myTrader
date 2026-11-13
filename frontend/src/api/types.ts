@@ -471,6 +471,9 @@ export interface AutopilotResult {
   entry?: string;
   side?: "long" | "short";
   style?: "day" | "swing";
+  stop?: string;
+  target?: string;
+  waiting?: boolean;
   note: string;
 }
 

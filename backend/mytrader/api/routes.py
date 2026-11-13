@@ -627,6 +627,13 @@ async def autopilot(request: Request) -> Any:
     return to_json(await _autopilot_view(_container(request)))
 
 
+@router.get("/opening-range")
+async def opening_range(request: Request, symbols: str = "") -> Any:
+    """Today's first-10-minute range for up to 12 symbols, empty before 9:40 ET."""
+    names = [x.strip().upper() for x in symbols.split(",") if x.strip()][:12]
+    return to_json(await _container(request).autopilot.opening_ranges(names))
+
+
 class AutopilotEnabledBody(BaseModel):
     enabled: bool
 
