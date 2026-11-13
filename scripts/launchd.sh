@@ -57,7 +57,8 @@ PLIST
   restart)
     [ -f "$PLIST" ] || { echo "Not installed. Run: scripts/launchd.sh install" >&2; exit 1; }
     if loaded; then launchctl bootout "$DOMAIN/$LABEL" || true; fi
-    for _ in 1 2 3 4 5 6 7 8 9 10; do busy || break; sleep 1; done
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do loaded || busy || break; sleep 1; done
+    sleep 1
     if busy; then echo "Ports 8000/5173 are still in use; stop whatever holds them first." >&2; exit 1; fi
     launchctl bootstrap "$DOMAIN" "$PLIST"
     echo "Restarted."
