@@ -1045,5 +1045,6 @@ circle.perf-line.folio { fill: var(--accent); }
 .lt-how { font-size: 14px; }
 .lt-how summary { cursor: pointer; font-size: 15px; }
 
-.news-group { margin: 14px 0 2px; font-size: 14px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.news-group:first-child { margin-top: 0; }
+.news-group { grid-column: 1 / -1; margin: 14px 0 2px; font-size: 14px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.news-group { padding: 0 12px; }
+.news-group:first-child { margin-top: 10px; }
