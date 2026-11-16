@@ -40,6 +40,7 @@ ORB_AT = dtime(9, 40)  # the first 10 minutes (9:30-9:40) set the opening range
 ORB_UNTIL = dtime(11, 0)  # a day trade whose range has not broken by now is dropped
 ORB_MIN_PCT = Decimal("0.2")  # a range narrower than this share of the price is noise
 ORB_MAX_PCT = Decimal("4")  # wider than this and the stop would be too far away
+GAPDOWN_LONG_PCT = Decimal("-2")  # no long day trade on a stock gapping down this much while the market gaps down
 ORB_REWARD = Decimal("1.5")  # target is this many times the distance to the stop
 GIVE_UP_NO_IDEAS = dtime(9, 50)  # the morning list was still empty: record a skipped day
 IDEAS = 24
@@ -64,8 +65,10 @@ SYSTEM = (
     "- Swings are entered at the open and held up to 5 sessions. Day trades follow the opening-range rule: "
     "the system waits for the first 10 minutes (9:30-9:40), then enters only if price breaks above the "
     "range high (long) or below the range low (short), stops at the other side of the range, targets "
-    "1.5 times the stop distance and closes at the end of the session. For a day trade your side is only "
-    "your lean (the break decides), and your stop and target are used only if the rule cannot run. "
+    "1.5 times the stop distance and closes at the end of the session. For a day trade your side is the "
+    "direction you bet: a break the other way is ignored, so name the side the range should break. "
+    "Day longs are skipped on stocks gapping down 2% or more while the market gaps down. Your stop and "
+    "target are used only if the rule cannot run. "
     "Stops and targets close trades automatically.\n"
     "- Only trade symbols in the idea list. Set stop and target yourself (you may adjust the idea's "
     "plan): for a long the stop is below the live price and the target above; for a short the reverse. "
@@ -163,10 +166,11 @@ class Autopilot:
         market: Callable[[], dict],
         clock: Callable[[], datetime],
         learn: Callable[[str, str | None, str], object] | None = None,
+        prior_closes: Callable[[list[str]], Awaitable[dict]] | None = None,
     ) -> None:
         self._engine, self.book, self._client, self._ledger = engine, book, client, ledger
         self._ideas, self._prices, self._bars_since, self._notes, self._market = ideas, prices, bars_since, notes, market
-        self._clock, self._learn = clock, learn
+        self._clock, self._learn, self._prior_closes = clock, learn, prior_closes
         Base.metadata.create_all(engine, tables=[AutopilotDay.__table__, AutopilotFlag.__table__])
 
     # --- on / off ------------------------------------------------------------------------
@@ -379,8 +383,10 @@ class Autopilot:
         if not waiting:
             return []
         start = datetime.combine(local.date(), dtime(9, 30), NY)
-        bars = await self._bars_since(waiting, start, now)
+        bars = await self._bars_since([*waiting, "SPY"], start, now)
         prices = await self._prices(waiting)
+        prior = await self._prior_closes([*waiting, "SPY"]) if self._prior_closes else {}
+        market_gap = _gap(bars.get("SPY"), prior.get("SPY"))
         lean = {t["symbol"]: t for t in plan["trades"]}
         results = rec["results"]
         changed: list[dict] = []
@@ -390,7 +396,8 @@ class Autopilot:
                 first = [b for b in bars.get(sym, []) if dtime(9, 30) <= b.ts.astimezone(NY).time() < ORB_AT]
                 if len(first) >= 5:  # a few missing minutes are fine; a handful of bars is not a range
                     o["high"], o["low"] = str(max(b.high for b in first)), str(min(b.low for b in first))
-            outcome = self._enter_on_break(sym, o, prices.get(sym), lean[sym], local.time())
+            gap = _gap(bars.get(sym), prior.get(sym))
+            outcome = self._enter_on_break(sym, o, prices.get(sym), lean[sym], local.time(), gap, market_gap)
             if outcome is None:
                 continue
             for i, r in enumerate(results):
@@ -421,7 +428,8 @@ class Autopilot:
             out[sym] = {"high": high, "low": low, "price": price, "state": state}
         return out
 
-    def _enter_on_break(self, sym: str, o: dict, price: Decimal | None, t: dict, at: dtime) -> dict | None:
+    def _enter_on_break(self, sym: str, o: dict, price: Decimal | None, t: dict, at: dtime,
+                        gap: Decimal | None = None, market_gap: Decimal | None = None) -> dict | None:
         """Update `o` and return the result row if the symbol is settled for the day, else None."""
         def done(state: str, note: str, ok: bool = False, **extra) -> dict:
             o["state"], o["note"] = state, note
@@ -444,6 +452,15 @@ class Autopilot:
             side, stop = "short", high
         else:
             return done("none", f"Price stayed inside {low:.2f}-{high:.2f}: no break, no trade.") if at >= ORB_UNTIL else None
+        if gap is not None:
+            o["gap_pct"] = f"{gap:.1f}"
+        if side != t["side"]:  # rule: only trade a break in the direction Sonnet bet on
+            o["against"] = True
+            if at >= ORB_UNTIL:
+                return done("none", f"Rule: the range only broke {'up' if side == 'long' else 'down'}, against Sonnet's {t['side']} bet. No trade.")
+            return None
+        if side == "long" and gap is not None and market_gap is not None and gap <= GAPDOWN_LONG_PCT and market_gap < 0:
+            return done("skipped", f"Rule: no long day trade on a stock gapping down {gap:.1f}% while the market gaps down {market_gap:.1f}%.")
         risk = abs(price - stop)
         target = price + risk * ORB_REWARD if side == "long" else price - risk * ORB_REWARD
         equity = self.book.view({})["equity"]
@@ -452,8 +469,7 @@ class Autopilot:
                                        max_notional=equity * MAX_POSITION_PCT / 100)
         except ValueError as exc:
             return done("skipped", str(exc))
-        leaned = "with" if (t["side"] == side) else "against"
-        note = f"Broke {'above' if side == 'long' else 'below'} the {low:.2f}-{high:.2f} opening range ({leaned} Sonnet's lean). {t['reason']}"
+        note = f"Broke {'above' if side == 'long' else 'below'} the {low:.2f}-{high:.2f} opening range, with Sonnet's bet. {t['reason']}"
         o["side"] = side
         return done("placed", note, ok=True, trade_id=row["id"], qty=row["qty"], entry=str(row["entry"]),
                     stop=str(stop), target=str(target.quantize(Decimal("0.01"))), side=side)
@@ -580,6 +596,14 @@ class Autopilot:
         with session_scope(self._engine) as s:
             for r in s.scalars(select(AutopilotDay)):
                 s.delete(r)
+
+
+def _gap(bars: list | None, prior) -> Decimal | None:
+    """Percent gap of the first bar of today's session from the day before, or None when unknown."""
+    if not bars or not prior:
+        return None
+    first = min(bars, key=lambda b: b.ts)
+    return (first.open / Decimal(str(prior)) - 1) * 100
 
 
 def _sessions_held(opened: datetime, now: datetime) -> int:

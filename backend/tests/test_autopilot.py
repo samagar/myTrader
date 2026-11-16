@@ -200,7 +200,7 @@ from mytrader.portfolio.calendar import NY
 
 ORB_PLAN = {"summary": "Day trades off the range.", "closes": [], "trades": [
     {"symbol": "AAA", "side": "long", "style": "day", "stop": 49, "target": 53, "reason": "Strong open."},
-    {"symbol": "BBB", "side": "long", "style": "day", "stop": 19, "target": 22, "reason": "Bounce."}]}
+    {"symbol": "BBB", "side": "short", "style": "day", "stop": 21, "target": 18, "reason": "Weak."}]}
 
 
 def _range_bars(sym, low, high, n=10):
@@ -224,7 +224,7 @@ def orb_build(tmp_path, bars, quotes=None, notes=None):
 async def test_day_trades_wait_at_the_open_and_enter_on_the_break(tmp_path):
     now["t"] = datetime(2026, 11, 12, 14, 20, tzinfo=timezone.utc)
     bars = {"AAA": _range_bars("AAA", "49.75", "50.25"), "BBB": _range_bars("BBB", "19.9", "20.1")}
-    quotes = {"AAA": D("50.4"), "BBB": D("19.8")}  # AAA broke up; BBB broke down (against Sonnet's lean)
+    quotes = {"AAA": D("50.4"), "BBB": D("19.8")}  # AAA broke up (Sonnet bet long); BBB broke down (Sonnet bet short)
     notes = []
     ap = orb_build(tmp_path, bars, quotes, notes)
     await ap.plan()
@@ -237,7 +237,7 @@ async def test_day_trades_wait_at_the_open_and_enter_on_the_break(tmp_path):
     by = {r["symbol"]: r for r in placed}
     assert by["AAA"]["side"] == "long" and by["AAA"]["stop"] == "49.75"
     assert D(by["AAA"]["target"]) == D("51.38")  # 1.5 x the 0.65 stop distance above 50.40, to the cent
-    assert by["BBB"]["side"] == "short" and by["BBB"]["stop"] == "20.1" and "against" in by["BBB"]["note"]
+    assert by["BBB"]["side"] == "short" and by["BBB"]["stop"] == "20.1" and "with Sonnet" in by["BBB"]["note"]
     assert {r["symbol"] for r in (await ap.view())["open"]} == {"AAA", "BBB"}
     assert await ap.breakouts() == []  # each is settled once
     assert any("opening range" in t for t, _, _ in notes)
@@ -291,3 +291,73 @@ async def test_opening_ranges_show_where_the_price_is_against_the_range(tmp_path
     now["t"] = datetime(2026, 11, 12, 14, 45, tzinfo=timezone.utc)
     out = await ap.opening_ranges(["AAA", "BBB"])
     assert out["AAA"]["state"] == "above" and out["AAA"]["low"] == D("49.75") and "BBB" not in out  # BBB has too few bars
+
+
+def lean_build(tmp_path, bars, quotes, prior=None, side="short"):
+    ap = orb_build(tmp_path, bars, quotes)
+    ap._client.messages.plan = {**ORB_PLAN, "trades": [{**ORB_PLAN["trades"][0], "side": side}]}
+
+    async def prior_closes(symbols):
+        return {s: D(v) for s, v in (prior or {}).items() if s in symbols}
+
+    ap._prior_closes = prior_closes
+    return ap
+
+
+@pytest.mark.asyncio
+async def test_a_break_against_sonnets_bet_is_ignored_until_the_cutoff(tmp_path):
+    now["t"] = datetime(2026, 11, 12, 14, 20, tzinfo=timezone.utc)
+    bars = {"AAA": _range_bars("AAA", "49.75", "50.25")}
+    ap = lean_build(tmp_path, bars, {"AAA": D("50.6"), "BBB": D("20")}, side="short")  # Sonnet bet short, price broke up
+    await ap.plan()
+    now["t"] = datetime(2026, 11, 12, 14, 33, tzinfo=timezone.utc)
+    await ap.execute()
+    now["t"] = datetime(2026, 11, 12, 14, 45, tzinfo=timezone.utc)
+    assert await ap.breakouts() == [] and (await ap.view())["open"] == []
+    ap._prices = _prices({"AAA": D("49.5")})  # later it breaks down: now it is with the bet
+    res = await ap.breakouts()
+    assert res and res[0]["ok"] and res[0]["side"] == "short"
+
+
+def _prices(q):
+    async def get(symbols):
+        return {s: q[s] for s in symbols if s in q}
+    return get
+
+
+@pytest.mark.asyncio
+async def test_only_a_break_against_the_bet_by_the_cutoff_means_no_trade(tmp_path):
+    now["t"] = datetime(2026, 11, 12, 14, 20, tzinfo=timezone.utc)
+    ap = lean_build(tmp_path, {"AAA": _range_bars("AAA", "49.75", "50.25")}, {"AAA": D("50.6"), "BBB": D("20")}, side="short")
+    await ap.plan()
+    now["t"] = datetime(2026, 11, 12, 14, 33, tzinfo=timezone.utc)
+    await ap.execute()
+    now["t"] = datetime(2026, 11, 12, 16, 5, tzinfo=timezone.utc)  # 11:05
+    (res,) = await ap.breakouts()
+    assert not res["ok"] and "against Sonnet" in res["note"]
+
+
+@pytest.mark.asyncio
+async def test_no_long_day_trade_on_a_gap_down_stock_while_the_market_gaps_down(tmp_path):
+    now["t"] = datetime(2026, 11, 12, 14, 20, tzinfo=timezone.utc)
+    bars = {"AAA": _range_bars("AAA", "49.75", "50.25"), "SPY": _range_bars("SPY", "498", "499")}
+    ap = lean_build(tmp_path, bars, {"AAA": D("50.6"), "BBB": D("20")}, prior={"AAA": "53", "SPY": "505"}, side="long")
+    await ap.plan()
+    now["t"] = datetime(2026, 11, 12, 14, 33, tzinfo=timezone.utc)
+    await ap.execute()
+    now["t"] = datetime(2026, 11, 12, 14, 45, tzinfo=timezone.utc)
+    (res,) = await ap.breakouts()
+    assert not res["ok"] and "gapping down" in res["note"] and (await ap.view())["open"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_same_long_is_taken_when_the_market_is_not_gapping_down(tmp_path):
+    now["t"] = datetime(2026, 11, 12, 14, 20, tzinfo=timezone.utc)
+    bars = {"AAA": _range_bars("AAA", "49.75", "50.25"), "SPY": _range_bars("SPY", "505", "506")}
+    ap = lean_build(tmp_path, bars, {"AAA": D("50.6"), "BBB": D("20")}, prior={"AAA": "53", "SPY": "505"}, side="long")
+    await ap.plan()
+    now["t"] = datetime(2026, 11, 12, 14, 33, tzinfo=timezone.utc)
+    await ap.execute()
+    now["t"] = datetime(2026, 11, 12, 14, 45, tzinfo=timezone.utc)
+    (res,) = await ap.breakouts()
+    assert res["ok"] and res["side"] == "long"

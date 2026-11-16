@@ -163,6 +163,7 @@ class Container:
             ideas=lambda: self.morning.view() if self.morning else {}, prices=self._autopilot_prices,
             bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
             market=self._autopilot_market, clock=clock, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
+            prior_closes=self._prior_closes,
         )
         self.postmortem = PostMortem(
             books={"autopilot": lambda: self.autopilot.book.view({})["closed"], "practice": lambda: self.paper.view({})["closed"]},
@@ -377,6 +378,18 @@ class Container:
 
     async def _autopilot_bars(self, symbols: list[str], start: datetime, now: datetime) -> dict:
         return await self.signal_engine.bars_since(symbols, start, now) if self.signal_engine else {}
+
+    async def _prior_closes(self, symbols: list[str]) -> dict:
+        """The last completed close before today, for the gap rules."""
+        now = self.clock()
+        today = now.astimezone(NY).date()
+        daily = await self._postmortem_daily(symbols, now)
+        out = {}
+        for sym, bars in daily.items():
+            before = [b for b in bars if b.ts.astimezone(NY).date() < today]
+            if before:
+                out[sym] = before[-1].close
+        return out
 
     async def _autopilot_bars_range(self, symbols: list[str], start: datetime, end: datetime) -> dict:
         return await self.signal_engine.bars_since(symbols, start, end) if self.signal_engine else {}
