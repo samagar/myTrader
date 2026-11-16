@@ -514,6 +514,18 @@ export interface PostMortemView {
 export interface RuleRow { key: string; label: string; kind: "bool" | "number"; value: string; default: string; changed: boolean }
 export interface RulesView { rules: RuleRow[]; log: { at: string; label: string; old: string; new: string; reason: string }[] }
 
+export interface LongTermPlan {
+  status: "buy_zone" | "wait_pullback" | "wait_trend";
+  status_text: string;
+  entry_low: string;
+  entry_high: string;
+  target: string | null;
+  target_note: string;
+  upside_pct: string | null;
+  review_below: string;
+  downside_pct: string;
+}
+
 export interface LongTermPick {
   symbol: string;
   name: string;
@@ -522,6 +534,7 @@ export interface LongTermPick {
   score: number;
   facts: string[];
   flags: string[];
+  plan: LongTermPlan;
 }
 
 export interface LongTermView { as_of: string; stocks: LongTermPick[]; etfs: LongTermPick[]; screened: number; note: string }

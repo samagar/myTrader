@@ -1,6 +1,8 @@
 import pytest
 
-from mytrader.engine.longterm import ETFS, STOCKS, LongTermScreen, _rank, score_etf, score_stock
+from decimal import Decimal as D
+
+from mytrader.engine.longterm import ETFS, STOCKS, LongTermScreen, _rank, plan_for, score_etf, score_stock
 from tests.test_api import config_path, container, demo_client  # noqa: F401 - fixtures
 
 GREAT = {"longName": "Great Co", "sector": "Technology", "currentPrice": 100, "twoHundredDayAverage": 90, "profitMargins": 0.30,
@@ -56,3 +58,21 @@ def test_the_api_returns_the_screen(demo_client):
     demo_client.app.state.container.longterm = LongTermScreen(lambda s: ETF if s in ETFS else GREAT)
     r = demo_client.get("/api/longterm")
     assert r.status_code == 200 and r.json()["stocks"][0]["score"] == 100 and len(r.json()["etfs"]) <= 5
+
+
+def test_entry_follows_the_trend_and_the_target_is_the_analyst_average():
+    base = {"fiftyDayAverage": 100, "twoHundredDayAverage": 90, "targetMeanPrice": 130, "targetLowPrice": 100, "targetHighPrice": 160, "numberOfAnalystOpinions": 30}
+    near = plan_for(base, 101, etf=False)
+    assert near["status"] == "buy_zone" and near["entry_high"] == D("101.00") and near["entry_low"] == D("98.00")
+    assert near["target"] == D("130.00") and "30 analysts" in near["target_note"] and near["upside_pct"] == D("28.71")
+    assert near["review_below"] == D("81.00")  # 10% under the 200-day average
+    stretched = plan_for(base, 120, etf=False)
+    assert stretched["status"] == "wait_pullback" and stretched["entry_low"] == D("98.00") and stretched["entry_high"] == D("102.00")
+    weak = plan_for(base, 85, etf=False)
+    assert weak["status"] == "wait_trend" and weak["entry_low"] == D("90.00")
+
+
+def test_no_target_when_analysts_see_it_below_the_price_and_a_fund_uses_its_own_record():
+    assert plan_for({"fiftyDayAverage": 100, "twoHundredDayAverage": 90, "targetMeanPrice": 95}, 101, etf=False)["target"] is None
+    fund = plan_for({"fiftyDayAverage": 100, "twoHundredDayAverage": 90, "fiveYearAverageReturn": 0.10}, 100, etf=True)
+    assert fund["target"] == D("110.00") and "not a forecast" in fund["target_note"]

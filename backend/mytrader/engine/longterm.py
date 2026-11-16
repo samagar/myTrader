@@ -123,12 +123,58 @@ def score_etf(info: dict) -> dict | None:
         flags.append("Holdings are richly valued (P/E above 28)")
     if assets is not None and assets < 5e9:
         flags.append("Small fund")
-    return _row(info, price, round(sum(pts.values())), facts, flags)
+    return _row(info, price, round(sum(pts.values())), facts, flags, etf=True)
 
 
-def _row(info: dict, price: float, score: int, facts: list[str], flags: list[str]) -> dict:
+def _d(x: float | None) -> Decimal | None:
+    return None if x is None else Decimal(str(round(x, 2)))
+
+
+def plan_for(info: dict, price: float, etf: bool) -> dict:
+    """Where to consider buying, a target, and the level at which to re-check the reason for owning it.
+
+    Entry comes from the trend: a stock below its 200-day average waits to climb back above it; one far above its
+    50-day average waits for a pullback; otherwise buying in the zone between a little under the 50-day average
+    and today's price is reasonable, ideally in two or three steps. The target is the analysts' average for a
+    company, and for a fund what its own five-year average return would add in a year (a reference, not a forecast).
+    The review level is 10% under the 200-day average."""
+    d50, d200 = _n(info, "fiftyDayAverage"), _n(info, "twoHundredDayAverage")
+    if d200 and price < d200:
+        status, text = "wait_trend", f"Below its 200-day average (${d200:.2f}). Wait for it to climb back above that."
+        low, high = d200, d200 * 1.03
+    elif d50 and price > d50 * 1.08:
+        status, text = "wait_pullback", f"Well above its 50-day average (${d50:.2f}). Wait for a pullback toward it."
+        low, high = d50 * 0.98, d50 * 1.02
+    else:
+        status, text = "buy_zone", "Near its recent average: a reasonable zone to build a position, in two or three steps."
+        low, high = min(price, d50 or price) * 0.98, price
+    target, note = None, ""
+    if etf:
+        five = _n(info, "fiveYearAverageReturn")
+        if five is not None and five > 0:
+            target, note = price * (1 + min(five, 0.15)), f"A year of its own {five * 100:.1f}% five-year average return. A reference, not a forecast."
+    else:
+        mean, lo, hi, n = _n(info, "targetMeanPrice"), _n(info, "targetLowPrice"), _n(info, "targetHighPrice"), _n(info, "numberOfAnalystOpinions")
+        if mean and mean > price:
+            target = mean
+            note = f"Average of {int(n)} analysts" if n else "Analyst average"
+            if lo and hi:
+                note += f" (range ${lo:.2f} to ${hi:.2f})"
+        elif mean:
+            note = "Already at or above the analysts' average target."
+    review = d200 * 0.9 if d200 else price * 0.85
+    ref = high
+    return {
+        "status": status, "status_text": text, "entry_low": _d(low), "entry_high": _d(high), "target": _d(target), "target_note": note,
+        "upside_pct": _d((target / ref - 1) * 100) if target else None, "review_below": _d(review),
+        "downside_pct": _d((1 - review / ref) * 100),
+    }
+
+
+def _row(info: dict, price: float, score: int, facts: list[str], flags: list[str], etf: bool = False) -> dict:
     return {"name": info.get("longName") or info.get("shortName") or "", "sector": info.get("sector") or info.get("category") or "",
             "group": info.get("sector") or info.get("category") or info.get("longName") or "",
+            "plan": plan_for(info, price, etf),
             "price": Decimal(str(round(price, 2))), "score": score, "facts": facts, "flags": flags}
 
 

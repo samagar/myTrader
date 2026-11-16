@@ -5,7 +5,8 @@ import { LongTermPicks } from "./LongTermPicks";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-const pick = (symbol: string, name: string, score: number, over = {}) => ({ symbol, name, sector: "Technology", price: "100.00", score, facts: ["Profit margin 41%"], flags: [], ...over });
+const plan = { status: "buy_zone", status_text: "Near its recent average.", entry_low: "98.00", entry_high: "101.00", target: "130.00", target_note: "Average of 30 analysts", upside_pct: "28.71", review_below: "81.00", downside_pct: "19.80" };
+const pick = (symbol: string, name: string, score: number, over = {}) => ({ symbol, name, sector: "Technology", price: "100.00", score, facts: ["Profit margin 41%"], flags: [], plan, ...over });
 const view = {
   as_of: "2026-11-16T22:00:00Z", screened: 100, note: "A screen on published numbers. It is not investment advice.",
   stocks: [pick("MSFT", "Microsoft", 98), pick("META", "Meta", 95, { flags: ["Trading below its 200-day average"] })],
@@ -19,6 +20,10 @@ test("shows the top companies with their numbers and warnings, and switches to E
   expect(screen.getByText("98")).toBeInTheDocument();
   expect(screen.getByText(/Trading below its 200-day average/)).toBeInTheDocument();
   expect(screen.getByText(/not for day trading/)).toBeInTheDocument();
+  expect(screen.getAllByText("Buy zone now").length).toBe(2);
+  expect(screen.getAllByText("$98.00 to $101.00").length).toBe(2); // entry
+  expect(screen.getAllByText("Average of 30 analysts").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("$81.00").length).toBeGreaterThan(0); // re-check level
   fireEvent.click(screen.getByRole("button", { name: "ETFs" }));
   expect(screen.getByText("Vanguard S&P 500 ETF")).toBeInTheDocument();
   expect(screen.getByText("Fee 0.03% a year")).toBeInTheDocument();
