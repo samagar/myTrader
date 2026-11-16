@@ -57,6 +57,7 @@ from mytrader.engine.autopilot import Autopilot
 from mytrader.providers.base import ProviderError
 from mytrader.portfolio.equity_log import EquityLog
 from mytrader.providers.history import MarketHistory
+from mytrader.engine.postmortem import PostMortem
 from mytrader.portfolio.paper import AutoAccount, AutoTrade, PaperBook
 from mytrader.engine.news_store import NewsStore
 from mytrader.engine.watchlist import Watchlist
@@ -162,6 +163,11 @@ class Container:
             ideas=lambda: self.morning.view() if self.morning else {}, prices=self._autopilot_prices,
             bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
             market=self._autopilot_market, clock=clock, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
+        )
+        self.postmortem = PostMortem(
+            books={"autopilot": lambda: self.autopilot.book.view({})["closed"], "practice": lambda: self.paper.view({})["closed"]},
+            minute=self._autopilot_bars_range, daily=self._postmortem_daily,
+            context=lambda book, i: self.autopilot.trade_context(i) if book == "autopilot" else {}, clock=clock,
         )
         self.equity_log = EquityLog(engine, clock)
         self.market_history = MarketHistory()
@@ -371,6 +377,12 @@ class Container:
 
     async def _autopilot_bars(self, symbols: list[str], start: datetime, now: datetime) -> dict:
         return await self.signal_engine.bars_since(symbols, start, now) if self.signal_engine else {}
+
+    async def _autopilot_bars_range(self, symbols: list[str], start: datetime, end: datetime) -> dict:
+        return await self.signal_engine.bars_since(symbols, start, end) if self.signal_engine else {}
+
+    async def _postmortem_daily(self, symbols: list[str], now: datetime) -> dict:
+        return await self.signal_engine._daily_bars(symbols, now) if self.signal_engine else {}
 
     def _autopilot_market(self) -> dict:
         r = self.regime.last

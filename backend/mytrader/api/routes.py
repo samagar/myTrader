@@ -627,6 +627,12 @@ async def autopilot(request: Request) -> Any:
     return to_json(await _autopilot_view(_container(request)))
 
 
+@router.get("/postmortem")
+async def postmortem(request: Request) -> Any:
+    """Every closed trade (Autopilot and practice) reviewed on real bars, plus a check of candidate rules."""
+    return to_json(await _container(request).postmortem.report())
+
+
 @router.get("/opening-range")
 async def opening_range(request: Request, symbols: str = "") -> Any:
     """Today's first-10-minute range for up to 12 symbols, empty before 9:40 ET."""

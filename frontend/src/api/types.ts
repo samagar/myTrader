@@ -499,3 +499,36 @@ export type ChartRange = "1D" | "1W" | "1M" | "3M" | "6M" | "1Y" | "5Y";
 export interface HistoryPoint { t: string; v: number | string }
 export interface MarketHistoryView { symbol: string; range: ChartRange; points: HistoryPoint[] }
 export interface PortfolioHistoryView { range: ChartRange; since: string | null; points: HistoryPoint[] }
+
+export interface PostMortemTrade {
+  book: "autopilot" | "practice";
+  id: number;
+  symbol: string;
+  side: "long" | "short";
+  style: "day" | "swing";
+  setup: string | null;
+  state: string;
+  pnl: string;
+  r: string;
+  minutes: number;
+  best_r: string;
+  worst_r: string;
+  gap_pct: string | null;
+  prior_day_pct: string | null;
+  market_gap_pct: string | null;
+  against_lean: boolean;
+  tag: string;
+  label: string;
+  why: string;
+  day: string;
+}
+
+export interface PostMortemGroup { name: string; n: number; pnl: string; wins: number; avg_r: string }
+export interface PostMortemRule { id: string; title: string; matched: number; pnl: string; trusted: boolean; symbols: string[]; verdict: string }
+
+export interface PostMortemView {
+  trades: PostMortemTrade[];
+  summary: { by_tag: PostMortemGroup[]; by_kind: PostMortemGroup[]; by_setup: PostMortemGroup[]; total: string; n: number };
+  rules: PostMortemRule[];
+  min_trusted: number;
+}

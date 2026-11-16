@@ -290,6 +290,8 @@ class Autopilot:
             self._save(day, status="failed", note="Sonnet did not return a plan.")
             return None
         plan = self._clean(block.input, {p["symbol"] for p in picks})
+        mk = facts.get("market") or {}
+        plan["market"] = {k: mk.get(k) for k in ("regime", "vix", "vix_change_pct")}  # kept for the post-mortem
         self._save(day, status="planned", summary=plan["summary"], plan=plan)
         return plan
 
@@ -520,6 +522,17 @@ class Autopilot:
                 sign = "+" if total >= 0 else "-"
                 self._write(f"Autopilot {rec['day']} result {sign}${abs(total):.0f}: " + "; ".join(parts) + ". Compare with the reasons recorded that morning.")
             self._save(rec["day"], plan={**rec["plan"], "reviewed": True})
+
+    def trade_context(self, trade_id: int) -> dict:
+        """What was known when a trade was placed that the book itself does not keep, for the post-mortem."""
+        for rec in self.days(60):
+            for r in rec["results"]:
+                if r.get("trade_id") == trade_id and r.get("action") == "open":
+                    regime = (rec["plan"].get("market") or {}).get("regime")
+                    if regime is None and "downtrend" in (rec["summary"] or "").lower():
+                        regime = "Trend down"  # days planned before the regime was saved: Sonnet's own words
+                    return {"against_lean": "against Sonnet's lean" in (r.get("note") or ""), "regime": regime}
+        return {}
 
     def _setup(self, symbol: str) -> str | None:
         for p in self._ideas().get("picks") or []:
