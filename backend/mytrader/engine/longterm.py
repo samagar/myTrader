@@ -1,0 +1,186 @@
+"""A long-term quality screen: large, established companies and low-cost ETFs ranked on published numbers.
+
+This is a screen with fixed, visible rules, not advice: it says which names score best on profitability,
+growth, balance sheet and price sanity today, and shows every number behind the score. Data comes from
+Yahoo Finance and is cached for several hours; any symbol that fails to load is left out."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from datetime import datetime, timezone
+from decimal import Decimal
+
+log = logging.getLogger(__name__)
+
+TOP = 5
+CACHE_SECONDS = 6 * 3600
+PARALLEL = 8
+
+# Large, long-established companies across sectors, and broad low-cost funds.
+STOCKS = [
+    "AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "META", "BRK-B", "JPM", "V", "MA", "UNH", "JNJ", "LLY", "PG", "KO", "PEP",
+    "COST", "WMT", "HD", "MCD", "ABBV", "MRK", "AVGO", "ORCL", "ADBE", "CRM", "CSCO", "TXN", "QCOM", "LIN", "ACN", "NKE",
+    "HON", "CAT", "DE", "UNP", "GE", "RTX", "LMT", "XOM", "CVX", "NEE", "AMGN", "GILD", "ISRG", "SYK", "MDT", "TMO", "DHR",
+    "SPGI", "MCO", "BLK", "AXP", "ICE", "CME", "ADP", "PAYX", "ITW", "ECL", "SHW", "ZTS", "REGN", "VRTX", "INTU", "NOW",
+    "MSCI", "FAST", "ROP", "CTAS", "APH", "MMC", "AON", "TJX", "ORLY", "AZO", "LRCX", "KLAC", "ASML", "TSM", "NVO", "NOC",
+]
+ETFS = [
+    "VOO", "VTI", "IVV", "SPLG", "QQQ", "SCHG", "VUG", "VTV", "SCHD", "VIG", "DGRO", "VYM", "VXUS", "VEA", "VWO", "VT",
+    "SCHB", "ITOT", "IWF", "MGK", "RSP", "XLK", "XLV", "XLF", "VGT", "VHT", "BND", "SCHX", "SPYG", "IJH",
+]
+
+
+def _fetch(symbol: str) -> dict:
+    import yfinance
+
+    return dict(yfinance.Ticker(symbol).info)
+
+
+def _n(info: dict, key: str) -> float | None:
+    v = info.get(key)
+    return float(v) if isinstance(v, (int, float)) and v == v else None
+
+
+def _scale(x: float | None, lo: float, hi: float, points: float) -> float:
+    """0 points at `lo`, full points at `hi` (works downhill too when lo > hi), clamped."""
+    if x is None:
+        return 0.0
+    frac = (x - lo) / (hi - lo)
+    return max(0.0, min(1.0, frac)) * points
+
+
+def score_stock(info: dict) -> dict | None:
+    margin, roe, rev, earn = _n(info, "profitMargins"), _n(info, "returnOnEquity"), _n(info, "revenueGrowth"), _n(info, "earningsGrowth")
+    de, fcf, fpe = _n(info, "debtToEquity"), _n(info, "freeCashflow"), _n(info, "forwardPE")
+    price, d200 = _n(info, "currentPrice") or _n(info, "regularMarketPrice"), _n(info, "twoHundredDayAverage")
+    beta = _n(info, "beta")
+    if price is None or margin is None:
+        return None
+    pts = {
+        "Profit margin": _scale(margin, 0.05, 0.20, 20),
+        "Return on equity": _scale(roe, 0.08, 0.25, 15),
+        "Revenue growth": _scale(rev, 0.0, 0.12, 10),
+        "Earnings growth": _scale(earn, 0.0, 0.15, 5),
+        "Debt": _scale(de, 200, 50, 15) if de is not None and de >= 0 else 0.0,
+        "Free cash flow": 10.0 if fcf and fcf > 0 else 0.0,
+        "Valuation": _scale(fpe, 40, 20, 15) if fpe and fpe > 0 else 0.0,
+        "Steadiness": _scale(beta, 1.6, 1.0, 10),  # a beta near 1 or below moves with the market or less
+    }
+    facts = []
+    facts.append(f"Profit margin {margin * 100:.0f}%")
+    if roe is not None:
+        facts.append(f"Return on equity {roe * 100:.0f}%")
+    if rev is not None:
+        facts.append(f"Revenue growth {rev * 100:+.0f}%")
+    if earn is not None:
+        facts.append(f"Earnings growth {earn * 100:+.0f}%")
+    if de is not None and de >= 0:
+        facts.append(f"Debt to equity {de / 100:.2f}")
+    if fpe and fpe > 0:
+        facts.append(f"Forward P/E {fpe:.1f}")
+    if beta is not None:
+        facts.append(f"Beta {beta:.2f}")
+    flags = []
+    if price and d200 and price < d200:
+        flags.append("Trading below its 200-day average")
+    if beta is not None and beta > 1.5:
+        flags.append("Swings much more than the market (beta above 1.5)")
+    if fpe and fpe > 35:
+        flags.append("Priced for growth (forward P/E above 35)")
+    if de is not None and de > 150:
+        flags.append("Carries a lot of debt")
+    if not (fcf and fcf > 0):
+        flags.append("Free cash flow is not positive")
+    return _row(info, price, round(sum(pts.values())), facts, flags)
+
+
+def score_etf(info: dict) -> dict | None:
+    fee = _n(info, "netExpenseRatio")
+    assets, five = _n(info, "totalAssets"), _n(info, "fiveYearAverageReturn")
+    pe, price, d200 = _n(info, "trailingPE"), _n(info, "regularMarketPrice") or _n(info, "currentPrice"), _n(info, "twoHundredDayAverage")
+    if price is None or fee is None:
+        return None
+    pts = {
+        "Cost": _scale(fee, 0.40, 0.05, 30),
+        "Size": _scale(assets, 1e9, 50e9, 20),
+        "Five-year return": _scale(five, 0.05, 0.15, 30),
+        "Valuation": _scale(pe, 30, 20, 10) if pe and pe > 0 else 0.0,
+        "Trend": 10.0 if d200 and price >= d200 else 0.0,
+    }
+    facts = [f"Fee {fee:.2f}% a year"]
+    if assets:
+        facts.append(f"Assets ${assets / 1e9:.0f}B")
+    if five is not None:
+        facts.append(f"5-year average return {five * 100:.1f}%")
+    if _n(info, "yield"):
+        facts.append(f"Yield {info['yield'] * 100:.1f}%")
+    flags = []
+    if price and d200 and price < d200:
+        flags.append("Trading below its 200-day average")
+    if pe and pe > 28:
+        flags.append("Holdings are richly valued (P/E above 28)")
+    if assets is not None and assets < 5e9:
+        flags.append("Small fund")
+    return _row(info, price, round(sum(pts.values())), facts, flags)
+
+
+def _row(info: dict, price: float, score: int, facts: list[str], flags: list[str]) -> dict:
+    return {"name": info.get("longName") or info.get("shortName") or "", "sector": info.get("sector") or info.get("category") or "",
+            "group": info.get("sector") or info.get("category") or info.get("longName") or "",
+            "price": Decimal(str(round(price, 2))), "score": score, "facts": facts, "flags": flags}
+
+
+PER_GROUP = 2  # at most this many from one sector (or fund category), so the five are not one bet
+
+
+def _rank(rows: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    seen: dict[str, int] = {}
+    for r in sorted(rows, key=lambda r: (-r["score"], r["symbol"])):
+        if seen.get(r["group"], 0) >= PER_GROUP:
+            continue
+        seen[r["group"]] = seen.get(r["group"], 0) + 1
+        out.append(r)
+        if len(out) == TOP:
+            break
+    return out
+
+
+class LongTermScreen:
+    def __init__(self, fetch: Callable[[str], dict] = _fetch, clock: Callable[[], datetime] | None = None) -> None:
+        self._fetch = fetch
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._cache: tuple[float, dict] | None = None
+        self._lock = asyncio.Lock()
+
+    async def view(self) -> dict:
+        async with self._lock:
+            if self._cache and time.monotonic() - self._cache[0] < CACHE_SECONDS:
+                return self._cache[1]
+            result = await self._build()
+            if result["stocks"] or result["etfs"]:  # do not keep an empty result from an outage
+                self._cache = (time.monotonic(), result)
+            return result
+
+    async def _build(self) -> dict:
+        gate = asyncio.Semaphore(PARALLEL)
+
+        async def one(symbol: str, scorer) -> dict | None:
+            async with gate:
+                try:
+                    info = await asyncio.to_thread(self._fetch, symbol)
+                except Exception as exc:  # noqa: BLE001 - one symbol must not sink the list
+                    log.warning("Long-term fetch failed for %s (%s)", symbol, type(exc).__name__)
+                    return None
+            row = scorer(info)
+            return {"symbol": symbol, **row} if row else None
+
+        stocks = [r for r in await asyncio.gather(*(one(s, score_stock) for s in STOCKS)) if r]
+        etfs = [r for r in await asyncio.gather(*(one(s, score_etf) for s in ETFS)) if r]
+        rank = _rank
+        return {
+            "as_of": self._clock(), "stocks": rank(stocks), "etfs": rank(etfs), "screened": len(stocks) + len(etfs),
+            "note": "A screen on published numbers with fixed rules. It is not investment advice: check each name yourself before buying.",
+        }

@@ -511,3 +511,15 @@ export interface PostMortemView {
 
 export interface RuleRow { key: string; label: string; kind: "bool" | "number"; value: string; default: string; changed: boolean }
 export interface RulesView { rules: RuleRow[]; log: { at: string; label: string; old: string; new: string; reason: string }[] }
+
+export interface LongTermPick {
+  symbol: string;
+  name: string;
+  sector: string;
+  price: string;
+  score: number;
+  facts: string[];
+  flags: string[];
+}
+
+export interface LongTermView { as_of: string; stocks: LongTermPick[]; etfs: LongTermPick[]; screened: number; note: string }

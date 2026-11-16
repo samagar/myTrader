@@ -2,6 +2,7 @@ import { useState } from "react";
 import { usePoll } from "../api/client";
 import type { LiveState, MorningView } from "../api/types";
 import { Contenders } from "../components/Contenders";
+import { LongTermPicks } from "../components/LongTermPicks";
 import { MarketPulse } from "../components/MarketPulse";
 import { SymbolPanel, TickerSearch } from "../components/TickerSearch";
 
@@ -20,6 +21,7 @@ export function Trade({ live }: { live: LiveState }) {
       <div className="stack">
         <Contenders view={morning} signals={live.signals} marketOpen={live.status?.market_open === true} onOpen={setSymbol} />
       </div>
+      <LongTermPicks />
       {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => setNonce((n) => n + 1)} />}
     </main>
   );

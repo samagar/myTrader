@@ -1018,3 +1018,15 @@ circle.perf-line.folio { fill: var(--accent); }
 .pm-block ul { margin: 0; padding-left: 18px; }
 .pm-block li { margin-bottom: 6px; }
 .pm-rulelist li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+
+.lt { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--line, rgba(128,128,128,.25)); }
+.lt-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 12px 0; padding: 0; }
+.lt-card { padding: 12px 14px; border: 1px solid var(--line, rgba(128,128,128,.25)); border-radius: 12px; list-style: none; }
+.lt-head { display: flex; gap: 10px; align-items: flex-start; }
+.lt-head > div { flex: 1; min-width: 0; }
+.lt-rank { width: 22px; height: 22px; border-radius: 50%; background: var(--seg); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.lt-score { font-weight: 700; font-size: 18px; color: var(--up); }
+.lt-facts { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.lt-facts li { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--seg); }
+.lt-flags { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.lt-how summary { cursor: pointer; font-size: 13px; }

@@ -58,6 +58,7 @@ from mytrader.providers.base import ProviderError
 from mytrader.portfolio.equity_log import EquityLog
 from mytrader.providers.history import MarketHistory
 from mytrader.engine.autopilot_rules import RuleBook
+from mytrader.engine.longterm import LongTermScreen
 from mytrader.engine.postmortem import PostMortem
 from mytrader.portfolio.paper import AutoAccount, AutoTrade, PaperBook
 from mytrader.engine.news_store import NewsStore
@@ -167,6 +168,7 @@ class Container:
             market=self._autopilot_market, clock=clock, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
             prior_closes=self._prior_closes, rules=self.autopilot_rules.values,
         )
+        self.longterm = LongTermScreen()
         self.postmortem = PostMortem(
             books={"autopilot": lambda: self.autopilot.book.view({})["closed"], "practice": lambda: self.paper.view({})["closed"]},
             minute=self._autopilot_bars_range, daily=self._postmortem_daily,

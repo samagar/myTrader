@@ -677,6 +677,12 @@ async def autopilot_set_rule(request: Request, body: RuleBody) -> Any:
     return to_json({"change": change, **_container(request).autopilot_rules.view()})
 
 
+@router.get("/longterm")
+async def longterm(request: Request) -> Any:
+    """Top five long-term quality companies and ETFs by a fixed, visible screen. First call takes ~15 s."""
+    return to_json(await _container(request).longterm.view())
+
+
 @router.get("/opening-range")
 async def opening_range(request: Request, symbols: str = "") -> Any:
     """Today's first-10-minute range for up to 12 symbols, empty before 9:40 ET."""
