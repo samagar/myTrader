@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { stubFetch } from "../test-fixtures";
 import { Autopilot } from "./Autopilot";
@@ -24,19 +24,10 @@ test("shows the account, today's plan with Sonnet's reason, and the open positio
   expect(screen.getByText("Orders placed")).toBeInTheDocument();
 });
 
-test("a missing key is explained and Plan now is disabled", async () => {
+test("a missing key is explained, and there are no manual plan or order buttons", async () => {
   vi.stubGlobal("fetch", stubFetch({ "/api/autopilot": { ...view, unavailable: "Add an Anthropic key (ANTHROPIC_API_KEY in .env) so Sonnet can make the calls." } }).fn);
   render(<Autopilot />);
   expect(await screen.findByRole("alert")).toHaveTextContent("ANTHROPIC_API_KEY");
-  expect(screen.getByRole("button", { name: "Plan now" })).toBeDisabled();
-});
-
-test("pausing sends the new setting", async () => {
-  const { fn, calls } = stubFetch({ "/api/autopilot": view, "/api/autopilot/enabled": { ...view, enabled: false } });
-  vi.stubGlobal("fetch", fn);
-  render(<Autopilot />);
-  fireEvent.click(await screen.findByRole("button", { name: /On · Pause/ }));
-  expect(await screen.findByRole("button", { name: /Paused · Turn on/ })).toBeInTheDocument();
-  const post = calls.find((c) => c.init?.method === "POST");
-  expect(JSON.parse(String(post?.init?.body))).toEqual({ enabled: false });
+  for (const name of [/Plan now/, /Place orders now/, /Pause/]) expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.getByRole("button", { name: "Post-mortem" })).toBeInTheDocument();
 });

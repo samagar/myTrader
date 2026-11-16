@@ -1,71 +1,80 @@
-import { usePoll } from "../api/client";
-import type { PostMortemGroup, PostMortemView } from "../api/types";
+import { useEffect, useState } from "react";
+import { ApiError, sendJson } from "../api/client";
+import type { PostMortemView } from "../api/types";
 import { formatMoney, isNegative } from "../lib/format";
 
-const money = (v: string) => <span className={`num ${isNegative(v) ? "down" : Number(v) > 0 ? "up" : ""}`}>{formatMoney(v, { signed: true, cents: false })}</span>;
-
-function Groups({ title, rows }: { title: string; rows: PostMortemGroup[] }) {
+function Bullets({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) return null;
   return (
-    <div className="pm-group">
+    <section className="pm-block">
       <h3>{title}</h3>
-      <ul className="plain">
-        {rows.map((g) => (
-          <li key={g.name}><span>{g.name}</span> <span className="lbl">{g.n} trade{g.n === 1 ? "" : "s"}, {g.wins} won</span> {money(g.pnl)}</li>
-        ))}
-      </ul>
-    </div>
+      <ul>{items.map((t) => <li key={t}>{t}</li>)}</ul>
+    </section>
   );
 }
 
-/** What happened to every closed trade, why, and which rules the book's own history supports. */
-export function PostMortem() {
-  const view = usePoll<PostMortemView>("/api/postmortem", 300_000);
-  if (!view) return <section aria-label="Post-mortem"><h2>Post-mortem</h2><p className="lbl">Reading the minute bars for each closed trade…</p></section>;
-  if (view.trades.length === 0) return <section aria-label="Post-mortem"><h2>Post-mortem</h2><p className="lbl">No closed trades yet.</p></section>;
+/** Opened from the Autopilot page after the close: what went wrong, why, what we learned, what to change. */
+export function PostMortemModal({ onClose }: { onClose: () => void }) {
+  const [view, setView] = useState<PostMortemView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    sendJson<PostMortemView>("POST", "/api/postmortem/run", {}).then(
+      (v) => live && setView(v),
+      (e) => live && setError(e instanceof ApiError ? e.messages.join(" ") : "The post-mortem did not run. Try again."),
+    );
+    return () => { live = false; };
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await sendJson("POST", "/api/postmortem/save", {});
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.messages.join(" ") : "Could not save. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const a = view?.advice;
   return (
-    <section className="pm" aria-label="Post-mortem">
-      <h2>Post-mortem</h2>
-      <p className="lbl">{view.summary.n} closed trades, {money(view.summary.total)} in total. Every trade is replayed on real minute bars. "R" is the distance from entry to stop: -1R is a full stop-out.</p>
-
-      <h3>Rule check</h3>
-      <p className="lbl">Each rule is tested on the trades above using only what was known when they were opened. A rule needs about {view.min_trusted} matching trades before it should be trusted.</p>
-      <ul className="pm-rules plain">
-        {view.rules.map((r) => (
-          <li key={r.id}>
-            <b>{r.title}</b>
-            <div>
-              <span className={`pm-flag ${r.trusted ? "ok" : ""}`}>{r.matched} matched{r.trusted ? "" : ", too few to trust"}</span> {r.verdict}
-              {r.symbols.length > 0 && <span className="lbl"> ({r.symbols.join(", ")})</span>}
+    <div className="modal-back" role="presentation" onClick={onClose}>
+      <section className="modal narrow pm" role="dialog" aria-modal="true" aria-label="Post-mortem" onClick={(e) => e.stopPropagation()}>
+        <div className="row top">
+          <h2 className="signal-title">Post-mortem</h2>
+          <button type="button" className="icon-btn" onClick={onClose}>Close</button>
+        </div>
+        {!view && !error && <p className="lbl">Replaying the closed trades and asking Sonnet…</p>}
+        {error && <p className="note down" role="alert">{error}</p>}
+        {view && a && (
+          <>
+            <p className="lbl">{view.summary.n} closed trades, <span className={`num ${isNegative(view.summary.total) ? "down" : "up"}`}>{formatMoney(view.summary.total, { signed: true, cents: false })}</span> in total.</p>
+            <Bullets title="What went wrong" items={a.went_wrong} />
+            <Bullets title="Why" items={a.why} />
+            <Bullets title="What we learned" items={a.learnings} />
+            <section className="pm-block">
+              <h3>Suggested changes</h3>
+              {a.suggestions.length === 0 && <p className="lbl">None supported by the trades so far.</p>}
+              <ul>
+                {a.suggestions.map((s) => (
+                  <li key={s.change}>
+                    <b>{s.change}</b>
+                    <div className="lbl">{s.goal === "losses" ? "Cuts losses" : "Raises profit"} · {s.confidence} confidence · {s.evidence}</div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <div className="row-gap">
+              <button type="button" className="btn btn-sm btn-primary" disabled={saving || saved} onClick={save}>{saved ? "Saved to Learnings" : saving ? "Saving…" : "Save to Learnings"}</button>
             </div>
-          </li>
-        ))}
-      </ul>
-
-      <div className="pm-groups">
-        <Groups title="By kind of trade" rows={view.summary.by_kind} />
-        <Groups title="By how it ended" rows={view.summary.by_tag} />
-        <Groups title="By setup" rows={view.summary.by_setup} />
-      </div>
-
-      <h3>Each trade</h3>
-      <div className="ap-scroll">
-        <table className="ap-table">
-          <thead><tr><th>Day</th><th>Trade</th><th>Result</th><th>R</th><th>Best / worst</th><th>Minutes</th><th>Why it ended this way</th></tr></thead>
-          <tbody>
-            {view.trades.map((t) => (
-              <tr key={`${t.book}${t.id}`}>
-                <td>{t.day}</td>
-                <td><b>{t.symbol}</b> <span className="lbl">{t.style === "swing" ? "Swing" : "Day"} {t.side}{t.book === "practice" ? " · Practice" : ""}</span></td>
-                <td>{money(t.pnl)}</td>
-                <td className="num">{Number(t.r).toFixed(2)}</td>
-                <td className="num">+{Number(t.best_r).toFixed(2)} / −{Number(t.worst_r).toFixed(2)}</td>
-                <td className="num">{t.minutes}</td>
-                <td><b>{t.label}.</b> <span className="lbl">{t.why}</span></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+          </>
+        )}
+      </section>
+    </div>
   );
 }

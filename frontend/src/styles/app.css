@@ -1014,9 +1014,6 @@ circle.perf-line.folio { fill: var(--accent); }
 .idea-pill .orb.above { color: var(--up, #1a9d5c); }
 .idea-pill .orb.below { color: var(--down, #d64545); }
 
-.pm h3 { margin: 18px 0 6px; font-size: 14px; }
-.pm-rules li { padding: 8px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.2)); }
-.pm-flag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--seg); color: var(--muted); margin-right: 6px; }
-.pm-flag.ok { color: var(--up); }
-.pm-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 8px; }
-.pm-group li { display: flex; gap: 8px; justify-content: space-between; padding: 3px 0; }
+.pm h3 { margin: 14px 0 4px; font-size: 14px; }
+.pm-block ul { margin: 0; padding-left: 18px; }
+.pm-block li { margin-bottom: 6px; }

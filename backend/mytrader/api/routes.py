@@ -627,10 +627,33 @@ async def autopilot(request: Request) -> Any:
     return to_json(await _autopilot_view(_container(request)))
 
 
-@router.get("/postmortem")
-async def postmortem(request: Request) -> Any:
-    """Every closed trade (Autopilot and practice) reviewed on real bars, plus a check of candidate rules."""
-    return to_json(await _container(request).postmortem.report())
+@router.post("/postmortem/run")
+async def postmortem_run(request: Request) -> Any:
+    """Review every closed trade and ask Sonnet what to change. Only once the market is closed."""
+    from mytrader.portfolio.calendar import is_market_open
+
+    container = _container(request)
+    if is_market_open(container.clock()):
+        raise HTTPException(409, detail="The market is open. Run the post-mortem after 4:00 PM New York time.")
+    why = container.postmortem.unavailable()
+    if why:
+        raise HTTPException(409, detail=why)
+    try:
+        return to_json(await container.postmortem.run())
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, detail=str(exc)) from exc
+
+
+@router.post("/postmortem/save")
+async def postmortem_save(request: Request) -> Any:
+    """Put the latest review in the Learn tab."""
+    try:
+        n = _container(request).postmortem.save()
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    return {"saved": n}
 
 
 @router.get("/opening-range")

@@ -1,25 +1,35 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { stubFetch } from "../test-fixtures";
-import { PostMortem } from "./PostMortem";
+import { PostMortemModal } from "./PostMortem";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-test("shows each closed trade with why it ended, and says when a rule has too little evidence", async () => {
-  const view = {
-    trades: [{ book: "autopilot", id: 6, symbol: "INTC", side: "long", style: "day", setup: "day", state: "stop", pnl: "-162.60", r: "-1.00", minutes: 53,
-      best_r: "0.18", worst_r: "1.08", gap_pct: "-5.0", prior_day_pct: "-2.5", market_gap_pct: "-0.6", against_lean: true, tag: "wrong_way",
-      label: "Wrong way, kept going against", why: "The long was wrong.", day: "2026-11-16" }],
-    summary: { by_tag: [{ name: "Wrong way, kept going against", n: 1, pnl: "-162.60", wins: 0, avg_r: "-1.00" }],
-      by_kind: [{ name: "Day long", n: 1, pnl: "-162.60", wins: 0, avg_r: "-1.00" }], by_setup: [], total: "-162.60", n: 1 },
-    rules: [{ id: "against_lean", title: "Skip a day trade against Sonnet's lean", matched: 1, pnl: "-162.60", trusted: false, symbols: ["INTC"], verdict: "Only 1 trade matched. Too few to say." }],
-    min_trusted: 20,
-  };
-  const { fn } = stubFetch({ "/api/postmortem": view });
+const view = {
+  summary: { n: 6, total: "-646.67" }, saved: false, day: "2026-11-16",
+  advice: {
+    went_wrong: ["INTC, MRVL and COIN longs lost $330."], why: ["Fake-out breaks against the bet."], learnings: ["Day shorts did best."],
+    suggestions: [{ change: "Skip breaks against the bet.", goal: "losses", evidence: "3 trades, $330", confidence: "low" }],
+  },
+};
+
+test("opens with the short review and saves it to Learnings on request", async () => {
+  const { fn, calls } = stubFetch({ "/api/postmortem/run": view, "/api/postmortem/save": { saved: 2 } });
   vi.stubGlobal("fetch", fn);
-  render(<PostMortem />);
-  expect(await screen.findByText("INTC")).toBeInTheDocument();
-  expect(screen.getByText("The long was wrong.")).toBeInTheDocument();
-  expect(screen.getByText(/1 matched, too few to trust/)).toBeInTheDocument();
-  expect(screen.getByText("Skip a day trade against Sonnet's lean")).toBeInTheDocument();
+  render(<PostMortemModal onClose={() => {}} />);
+  expect(await screen.findByText("INTC, MRVL and COIN longs lost $330.")).toBeInTheDocument();
+  expect(screen.getByText("Fake-out breaks against the bet.")).toBeInTheDocument();
+  expect(screen.getByText("Day shorts did best.")).toBeInTheDocument();
+  expect(screen.getByText("Skip breaks against the bet.")).toBeInTheDocument();
+  expect(screen.queryByRole("table")).toBeNull(); // no trade-level rows
+  fireEvent.click(screen.getByRole("button", { name: "Save to Learnings" }));
+  expect(await screen.findByRole("button", { name: "Saved to Learnings" })).toBeDisabled();
+  expect(calls.some((c) => String(c.url).includes("/api/postmortem/save"))).toBe(true);
+});
+
+test("explains why it cannot run while the market is open", async () => {
+  const open = () => new Response(JSON.stringify({ detail: "The market is open. Run the post-mortem after 4:00 PM New York time." }), { status: 409, headers: { "content-type": "application/json" } });
+  vi.stubGlobal("fetch", stubFetch({ "/api/postmortem/run": open }).fn);
+  render(<PostMortemModal onClose={() => {}} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The market is open");
 });

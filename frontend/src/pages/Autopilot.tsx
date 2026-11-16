@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { ApiError, getJson, sendJson } from "../api/client";
+import { getJson } from "../api/client";
 import type { AutopilotDay, AutopilotView, PaperRow } from "../api/types";
-import { PostMortem } from "../components/PostMortem";
+import { PostMortemModal } from "../components/PostMortem";
 import { formatMoney, formatPct, isNegative } from "../lib/format";
 
 const STATUS: Record<AutopilotDay["status"], string> = {
@@ -19,8 +19,7 @@ function Money({ v, signed = true }: { v: string | null; signed?: boolean }) {
 
 export function Autopilot() {
   const [view, setView] = useState<AutopilotView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [review, setReview] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -29,18 +28,6 @@ export function Autopilot() {
     const t = setInterval(load, 15_000);
     return () => { live = false; clearInterval(t); };
   }, []);
-
-  const act = async (key: string, path: string, body: unknown) => {
-    setBusy(key);
-    setError(null);
-    try {
-      setView(await sendJson<AutopilotView>("POST", path, body));
-    } catch (e) {
-      setError(e instanceof ApiError ? e.messages.join(" ") : "That did not work. Try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
 
   // what Sonnet said about each trade, by trade id, so every row can show its reason
   const reasons = useMemo(() => {
@@ -76,15 +63,10 @@ export function Autopilot() {
           <h1 className="page-title">Autopilot</h1>
           <p className="lbl">Sonnet trades its own pretend {formatMoney(a.start_balance)} every morning. Plan at 9:15, orders at the open, stops and targets followed all day. Nothing touches Robinhood.</p>
         </div>
-        <div className="row-gap">
-          <button type="button" className={`btn btn-sm ${view.enabled ? "" : "btn-primary"}`} aria-pressed={view.enabled} disabled={busy !== null}
-            onClick={() => act("on", "/api/autopilot/enabled", { enabled: !view.enabled })}>{view.enabled ? "On · Pause" : "Paused · Turn on"}</button>
-          <button type="button" className="btn btn-sm" disabled={busy !== null || !!view.unavailable} onClick={() => act("plan", "/api/autopilot/run", { phase: "plan" })}>{busy === "plan" ? "Asking Sonnet…" : "Plan now"}</button>
-          <button type="button" className="btn btn-sm" disabled={busy !== null || today?.status !== "planned"} onClick={() => act("exec", "/api/autopilot/run", { phase: "execute" })}>Place orders now</button>
-        </div>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => setReview(true)}>Post-mortem</button>
       </div>
+      {review && <PostMortemModal onClose={() => setReview(false)} />}
       {view.unavailable && <p className="note down" role="alert">{view.unavailable}</p>}
-      {error && <p className="note down" role="alert">{error}</p>}
 
       <div className="ap-tiles">
         <div className="tile"><span className="lbl">Account value</span><b className="big-price num">{formatMoney(a.equity, { cents: true })}</b><span className={isNegative(String(ret)) ? "down" : "up"}>{formatPct(String(ret.toFixed(2)), { signed: true })} since start</span></div>
@@ -129,7 +111,6 @@ export function Autopilot() {
         <h2>Closed trades</h2>
         {a.closed.length === 0 ? <p className="lbl">None yet. Results appear here as stops, targets and day-end closes happen.</p> : <div className="ap-scroll"><table className="ap-table">{head}<tbody>{rows(a.closed)}</tbody></table></div>}
       </section>
-      <PostMortem />
       <section aria-label="Earlier days">
         <h2>Earlier days</h2>
         <ul className="ap-days">

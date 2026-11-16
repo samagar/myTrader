@@ -100,3 +100,69 @@ async def test_the_service_reviews_each_closed_trade_once_the_session_is_over():
     again = await pm.report()
     assert first["trades"][0]["tag"] == "wrong_way" and len(calls) == 1 and again["trades"] == first["trades"]
     assert first["rules"] and first["summary"]["n"] == 1
+
+
+# --- the review the user runs after the close ----------------------------------------------------
+
+from types import SimpleNamespace
+
+from tests.test_api import config_path, container, demo_client  # noqa: F401 - fixtures
+
+REVIEW = {"went_wrong": ["Three longs against the bet lost $330."], "why": ["Fake-out breaks."], "learnings": ["Shorts did best."],
+          "suggestions": [{"change": "Skip breaks against the bet.", "goal": "losses", "evidence": "INTC, MRVL, COIN lost $330.", "confidence": "low"},
+                          {"change": "", "goal": "x", "evidence": "", "confidence": "?"}]}
+
+
+class FakeMessages:
+    def __init__(self):
+        self.calls = []
+
+    async def create(self, **kw):
+        self.calls.append(kw)
+        block = SimpleNamespace(type="tool_use", name="submit_review", input=REVIEW, id="t")
+        return SimpleNamespace(content=[block], usage=SimpleNamespace(input_tokens=2000, output_tokens=400))
+
+
+def service(notes, with_client=True):
+    t = trade(minutes=2)
+
+    async def minute(symbols, start, end):
+        return {"AAA": bars("AAA", flat(2) + [(97.5, 100), (97, 98)] + [(94, 97)] * 3), "SPY": SPY}
+
+    async def daily(symbols, now):
+        return {"AAA": DAILY, "SPY": SPY_DAILY}
+
+    msgs = FakeMessages()
+    pm = PostMortem({"autopilot": lambda: [t], "practice": lambda: []}, minute, daily, lambda b, i: {},
+                    lambda: datetime(2026, 11, 17, 22, 0, tzinfo=timezone.utc), client=SimpleNamespace(messages=msgs) if with_client else None,
+                    ledger=None, learn=lambda text, sym, src: notes.append((text, sym, src)))
+    return pm, msgs
+
+
+@pytest.mark.asyncio
+async def test_the_review_asks_sonnet_once_cleans_the_answer_and_saves_nothing_until_told():
+    notes = []
+    pm, msgs = service(notes)
+    out = await pm.run()
+    assert len(msgs.calls) == 1 and "tool_choice" not in msgs.calls[0]
+    assert len(out["advice"]["suggestions"]) == 1 and out["advice"]["went_wrong"][0].startswith("Three longs")
+    assert notes == [] and not out["saved"]
+
+
+@pytest.mark.asyncio
+async def test_saving_writes_the_findings_and_each_idea_to_learnings_once():
+    notes = []
+    pm, _ = service(notes)
+    with pytest.raises(ValueError):
+        pm.save()
+    await pm.run()
+    assert pm.save() == 2
+    assert [src for _, _, src in notes] == ["postmortem", "postmortem"]
+    assert notes[0][0].startswith("Post-mortem 2026-11-17. Went wrong: Three longs") and "Rule idea (losses, low confidence)" in notes[1][0]
+    assert pm.save() == 0  # not twice
+
+
+def test_the_post_mortem_is_refused_while_the_market_is_open_and_saving_needs_a_review(demo_client):
+    r = demo_client.post("/api/postmortem/run")
+    assert r.status_code == 409 and "market is open" in r.json()["detail"].lower()
+    assert demo_client.post("/api/postmortem/save").status_code == 409

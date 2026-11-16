@@ -169,6 +169,7 @@ class Container:
             books={"autopilot": lambda: self.autopilot.book.view({})["closed"], "practice": lambda: self.paper.view({})["closed"]},
             minute=self._autopilot_bars_range, daily=self._postmortem_daily,
             context=lambda book, i: self.autopilot.trade_context(i) if book == "autopilot" else {}, clock=clock,
+            client=client, ledger=self.ledger, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
         )
         self.equity_log = EquityLog(engine, clock)
         self.market_history = MarketHistory()
