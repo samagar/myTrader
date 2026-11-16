@@ -76,3 +76,27 @@ def test_no_target_when_analysts_see_it_below_the_price_and_a_fund_uses_its_own_
     assert plan_for({"fiftyDayAverage": 100, "twoHundredDayAverage": 90, "targetMeanPrice": 95}, 101, etf=False)["target"] is None
     fund = plan_for({"fiftyDayAverage": 100, "twoHundredDayAverage": 90, "fiveYearAverageReturn": 0.10}, 100, etf=True)
     assert fund["target"] == D("110.00") and "not a forecast" in fund["target_note"]
+
+
+def test_time_to_target_uses_the_analysts_horizon_and_the_pace_it_has_actually_run_at():
+    from mytrader.engine.longterm import months_to_target
+
+    assert months_to_target(121, 100, 0.10) == 24  # 21% more at 10% a year is two years
+    assert months_to_target(110, 100, 0.20) == 6
+    assert months_to_target(110, 100, -0.05) is None and months_to_target(95, 100, 0.1) is None and months_to_target(None, 100, 0.1) is None
+    p = plan_for({"fiftyDayAverage": 100, "twoHundredDayAverage": 90, "targetMeanPrice": 121, "numberOfAnalystOpinions": 10}, 100, etf=False)
+    assert p["time"]["analyst_months"] == 12 and p["time"]["pace_months"] is None  # the pace is added once known
+    fund = plan_for({"fiftyDayAverage": 100, "twoHundredDayAverage": 90, "fiveYearAverageReturn": 0.10, "threeYearAverageReturn": 0.20}, 100, etf=True)
+    assert fund["time"]["analyst_months"] is None and fund["time"]["pace_months"] == 12 and fund["time"]["pace_pct"] == D("10.00")  # the target is a year of its own five-year pace
+    assert fund["time"]["pace_label"] == "5-year"
+
+
+@pytest.mark.asyncio
+async def test_the_five_shown_companies_get_a_pace_based_time():
+    def fetch(symbol):
+        return ETF if symbol in ETFS else {**GREAT, "targetMeanPrice": 121, "numberOfAnalystOpinions": 9, "fiftyDayAverage": 100}
+
+    screen = LongTermScreen(fetch, history=lambda s: 0.10)
+    v = await screen.view()
+    t = v["stocks"][0]["plan"]["time"]
+    assert t["analyst_months"] == 12 and t["pace_months"] is not None and t["pace_pct"] == D("10.00")

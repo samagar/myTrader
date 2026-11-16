@@ -524,6 +524,7 @@ export interface LongTermPlan {
   upside_pct: string | null;
   review_below: string;
   downside_pct: string;
+  time: { analyst_months: number | null; pace_months: number | null; pace_label: string; pace_pct: string | null };
 }
 
 export interface LongTermPick {

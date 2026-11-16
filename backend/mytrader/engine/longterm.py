@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -36,6 +37,17 @@ def _fetch(symbol: str) -> dict:
     import yfinance
 
     return dict(yfinance.Ticker(symbol).info)
+
+
+def _pace(symbol: str) -> float | None:
+    """The stock's own annual price growth over the last three years (compounded), from weekly closes."""
+    import yfinance
+
+    closes = [float(c) for c in yfinance.Ticker(symbol).history(period="3y", interval="1wk")["Close"].dropna().tolist()]
+    if len(closes) < 100 or closes[0] <= 0:
+        return None
+    years = (len(closes) - 1) / 52
+    return (closes[-1] / closes[0]) ** (1 / years) - 1
 
 
 def _n(info: dict, key: str) -> float | None:
@@ -130,7 +142,26 @@ def _d(x: float | None) -> Decimal | None:
     return None if x is None else Decimal(str(round(x, 2)))
 
 
-def plan_for(info: dict, price: float, etf: bool) -> dict:
+ANALYST_MONTHS = 12  # analysts' price targets are 12-month targets
+
+
+def months_to_target(target: float | None, price: float, pace: float | None) -> int | None:
+    """Months for the price to reach the target if it grew at `pace` a year (compounded). None when it cannot be worked out."""
+    if not target or target <= price or pace is None or pace <= 0:
+        return None
+    return max(1, min(120, round(12 * math.log(target / price) / math.log(1 + pace))))
+
+
+def time_fields(target: float | None, price: float, pace: float | None, pace_label: str, analysts: bool) -> dict:
+    """How long the target might take: the analysts' own horizon for a company, and the pace the stock or fund has actually run at."""
+    return {
+        "analyst_months": ANALYST_MONTHS if analysts and target else None,
+        "pace_months": months_to_target(target, price, pace), "pace_label": pace_label,
+        "pace_pct": None if pace is None else _d(pace * 100),
+    }
+
+
+def plan_for(info: dict, price: float, etf: bool, pace: float | None = None) -> dict:
     """Where to consider buying, a target, and the level at which to re-check the reason for owning it.
 
     Entry comes from the trend: a stock below its 200-day average waits to climb back above it; one far above its
@@ -164,10 +195,16 @@ def plan_for(info: dict, price: float, etf: bool) -> dict:
             note = "Already at or above the analysts' average target."
     review = d200 * 0.9 if d200 else price * 0.85
     ref = high
+    if etf:
+        five = _n(info, "fiveYearAverageReturn")
+        pace, label = (min(five, 0.15) if five else None), "5-year"
+    else:
+        label = "3-year"  # the caller fills in the stock's own 3-year pace once it is known
     return {
         "status": status, "status_text": text, "entry_low": _d(low), "entry_high": _d(high), "target": _d(target), "target_note": note,
         "upside_pct": _d((target / ref - 1) * 100) if target else None, "review_below": _d(review),
         "downside_pct": _d((1 - review / ref) * 100),
+        "time": time_fields(target, price, pace, label, analysts=not etf),
     }
 
 
@@ -195,8 +232,10 @@ def _rank(rows: list[dict]) -> list[dict]:
 
 
 class LongTermScreen:
-    def __init__(self, fetch: Callable[[str], dict] = _fetch, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(self, fetch: Callable[[str], dict] = _fetch, clock: Callable[[], datetime] | None = None,
+                 history: Callable[[str], float | None] | None = None) -> None:
         self._fetch = fetch
+        self._history = history or _pace
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._cache: tuple[float, dict] | None = None
         self._lock = asyncio.Lock()
@@ -225,8 +264,17 @@ class LongTermScreen:
 
         stocks = [r for r in await asyncio.gather(*(one(s, score_stock) for s in STOCKS)) if r]
         etfs = [r for r in await asyncio.gather(*(one(s, score_etf) for s in ETFS)) if r]
-        rank = _rank
+        top_stocks = _rank(stocks)
+        for row in top_stocks:  # only the five shown need price history for the pace
+            try:
+                pace = await asyncio.to_thread(self._history, row["symbol"])
+            except Exception as exc:  # noqa: BLE001 - the pace is a nice-to-have
+                log.warning("Pace unavailable for %s (%s)", row["symbol"], type(exc).__name__)
+                pace = None
+            plan = row["plan"]
+            if plan["target"] is not None:
+                plan["time"] = time_fields(float(plan["target"]), float(row["price"]), pace, "3-year", analysts=True)
         return {
-            "as_of": self._clock(), "stocks": rank(stocks), "etfs": rank(etfs), "screened": len(stocks) + len(etfs),
+            "as_of": self._clock(), "stocks": top_stocks, "etfs": _rank(etfs), "screened": len(stocks) + len(etfs),
             "note": "A screen on published numbers with fixed rules. It is not investment advice: check each name yourself before buying.",
         }

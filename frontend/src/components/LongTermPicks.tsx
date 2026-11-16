@@ -5,7 +5,16 @@ import type { LongTermPick, LongTermView } from "../api/types";
 type Kind = "stocks" | "etfs";
 
 const money = (v: string) => `$${Number(v).toFixed(2)}`;
+const span = (months: number) => (months >= 24 ? `${(months / 12).toFixed(1).replace(/\.0$/, "")} years` : `${months} month${months === 1 ? "" : "s"}`);
 const STATUS = { buy_zone: "Buy zone now", wait_pullback: "Wait for a pullback", wait_trend: "Wait: below its 200-day" } as const;
+
+function TimeToTarget({ time }: { time: LongTermPick["plan"]["time"] }) {
+  const parts: string[] = [];
+  if (time.analyst_months) parts.push(`about ${span(time.analyst_months)} on the analysts' horizon`);
+  if (time.pace_months && time.pace_pct) parts.push(`about ${span(time.pace_months)} at its own ${time.pace_label} pace (${Number(time.pace_pct).toFixed(0)}% a year)`);
+  if (parts.length === 0) return <p className="lbl">Time to target: not enough history to estimate.</p>;
+  return <p className="lbl">Time to target: {parts.join(", ")}. It can take longer, or never.</p>;
+}
 
 /** Entry, target and the level to re-check the reason for owning it. Reference levels from the rules, not advice. */
 function Plan({ p }: { p: LongTermPick }) {
@@ -20,6 +29,7 @@ function Plan({ p }: { p: LongTermPick }) {
         <dt>Re-check below</dt><dd>{money(q.review_below)} <span className="down">−{Number(q.downside_pct).toFixed(0)}%</span></dd>
       </dl>
       {q.target_note && <p className="lbl">{q.target_note}</p>}
+      {q.target && <TimeToTarget time={q.time} />}
     </div>
   );
 }
