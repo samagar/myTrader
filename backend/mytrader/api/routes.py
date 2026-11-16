@@ -244,10 +244,11 @@ NEWS_FEEDS = ("world", "us", "financial", "mine")
 
 @router.get("/news")
 async def news(request: Request, scope: Literal["watch", "trending"] | None = Query(None),
-               feeds: str = Query("", max_length=40)) -> Any:
+               feeds: str = Query("", max_length=40), top: int = Query(0, ge=0, le=10)) -> Any:
     """Headlines for the news drawer. `feeds` is any of world, us, financial and mine (comma
     separated), merged newest first and tagged with the feed each came from. The older `scope`
-    still works: trending is financial, watch is mine."""
+    still works: trending is financial, watch is mine. With `top`, each feed gives only its biggest
+    stories of the last 24 hours instead (several outlets on it counts most), feed by feed."""
     container = _container(request)
     service = container.morning
     wanted = [f for f in feeds.split(",") if f in NEWS_FEEDS] or (["financial"] if scope == "trending" else ["mine"] if scope == "watch" else ["us", "financial"])
@@ -261,6 +262,18 @@ async def news(request: Request, scope: Literal["watch", "trending"] | None = Qu
         else:
             rows = await container.general_news.get(name)
         return [(name, h) for h in rows]
+
+    if top:
+        from mytrader.engine.news_rank import top_stories
+
+        now = container.clock()
+        parts = await asyncio.gather(*(one(n) for n in wanted))
+        out, shown = [], []
+        for name, part in zip(wanted, parts):
+            best = top_stories([h for _, h in part], top, now, avoid=shown)  # a story shows under one tag only
+            shown += best
+            out += [{**_headline_json(h), "category": name} for h in best]
+        return to_json(out)
 
     merged: dict[str, tuple[str, Any]] = {}
     for part in await asyncio.gather(*(one(n) for n in wanted)):

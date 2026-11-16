@@ -759,7 +759,7 @@ h1 { font-weight: 700; background: none; color: var(--text); -webkit-background-
 /* news filters on one row */
 .news-controls { display: flex; flex-direction: column; gap: 8px; }
 .news-controls .news-search { margin: 0; }
-.news-filters { display: flex; flex-wrap: nowrap; gap: 6px; }
+.news-filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .news-filters .chip-button { padding: 0 11px; white-space: nowrap; }
 .news-big .news-controls { flex-direction: row; align-items: center; gap: 14px; }
 .news-big .news-controls .news-search { flex: 1; min-width: 0; }
@@ -1044,3 +1044,6 @@ circle.perf-line.folio { fill: var(--accent); }
 .lt-flag { margin: 0; font-size: 14px; color: var(--muted); }
 .lt-how { font-size: 14px; }
 .lt-how summary { cursor: pointer; font-size: 15px; }
+
+.news-group { margin: 14px 0 2px; font-size: 14px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.news-group:first-child { margin-top: 0; }

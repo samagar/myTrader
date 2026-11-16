@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { SearchField } from "./SearchField";
 import { usePoll } from "../api/client";
 import type { NewsItem } from "../api/types";
@@ -80,12 +80,14 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
   const [days, setDays] = useState(30);
+  const [top, setTop] = useState(false); // only each tag's five biggest stories of the last 24 hours
   useEffect(() => {
     const t = setTimeout(() => setTerm(text.trim()), 300);
     return () => clearTimeout(t);
   }, [text]);
   const searching = term.length > 0;
-  const path = searching ? `/api/news/search?q=${encodeURIComponent(term)}&days=${days}` : `/api/news?feeds=${feeds.join(",")}`;
+  const topMode = top && !searching;
+  const path = searching ? `/api/news/search?q=${encodeURIComponent(term)}&days=${days}` : `/api/news?feeds=${feeds.join(",")}${topMode ? "&top=5" : ""}`;
   const toggle = (id: Feed) => setFeeds((cur) => (cur.includes(id) ? (cur.length > 1 ? cur.filter((f) => f !== id) : cur) : [...cur, id]));
   const items = usePoll<NewsItem[]>(path, 60_000);
   const [big, setBig] = useState(false);
@@ -121,6 +123,8 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
         {FEEDS.map((f) => (
           <button key={f.id} type="button" className="chip-button" data-cat={f.id} aria-pressed={feeds.includes(f.id)} onClick={() => toggle(f.id)}>{f.label}</button>
         ))}
+        <button type="button" className="chip-button top5" aria-pressed={top} onClick={() => setTop(!top)}
+          title="Each tag's five biggest stories of the last 24 hours. A story covered by several outlets ranks higher.">Top 5 today</button>
       </div>
       </div>
       {searching && <p className="lbl sub">Saved headlines, kept for 90 days.</p>}
@@ -128,7 +132,12 @@ export function NewsDrawer({ onClose }: { onClose: () => void }) {
         {items === null && <p className="lbl">Loading…</p>}
         {items?.length === 0 && <p className="lbl">{searching ? "Nothing saved matches." : "No recent headlines."}</p>}
         {items && items.length > 0 && visible.length === 0 && <p className="lbl">You're all caught up.</p>}
-        {visible.map((n) => <Card key={idOf(n)} n={n} read={readSet.has(idOf(n))} onRead={mark} compact={!big} />)}
+        {visible.map((n, i) => (
+          <Fragment key={idOf(n)}>
+            {topMode && n.category && n.category !== visible[i - 1]?.category && <h3 className="news-group">{LABEL[n.category]} · top 5 today</h3>}
+            <Card n={n} read={readSet.has(idOf(n))} onRead={mark} compact={!big} />
+          </Fragment>
+        ))}
       </div>
       {hidden > 0 && (
         <button type="button" className="btn btn-sm read-toggle" onClick={() => setShowRead(!showRead)}>

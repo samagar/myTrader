@@ -39,3 +39,18 @@ test("a story marked read goes away, and can be shown again", async () => {
   fireEvent.click(screen.getByRole("button", { name: /1 read hidden/ }));
   expect(screen.getByText("Congress votes")).toBeInTheDocument();
 });
+
+test("Top 5 today asks for each tag's biggest stories and groups them under the tag", async () => {
+  const f = stubFetch({
+    "/api/news": [item("t1", "us", "Budget talks resume"), item("t2", "us", "Senate passes bill"), item("t3", "financial", "Bond yields climb")],
+  });
+  vi.stubGlobal("fetch", f.fn);
+  render(<NewsDrawer onClose={() => {}} />);
+  await screen.findByText("Budget talks resume");
+  expect(screen.queryByText("US · top 5 today")).toBeNull(); // off by default
+  fireEvent.click(screen.getByRole("button", { name: "Top 5 today" }));
+  await waitFor(() => expect(f.calls.some((c) => c.url === "/api/news?feeds=us,financial&top=5")).toBe(true));
+  expect(await screen.findByText("US · top 5 today")).toBeInTheDocument();
+  expect(screen.getByText("Financial · top 5 today")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Top 5 today" })).toHaveAttribute("aria-pressed", "true");
+});
