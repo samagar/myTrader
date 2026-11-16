@@ -1,6 +1,6 @@
 """General news for the news drawer: world, US, and business headlines from public RSS feeds.
 
-These are not tied to a stock, so they carry no symbols. Each feed is read at most every ten
+These are not tied to a stock, so they carry no symbols. Each feed is read at most every five
 minutes, a feed that fails is skipped, and only headline, link and a short summary are kept."""
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ FEEDS: dict[str, list[tuple[str, str]]] = {
     "us": [("NPR", "https://feeds.npr.org/1003/rss.xml"), ("BBC", "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml")],
     "business": [("NPR", "https://feeds.npr.org/1006/rss.xml"), ("BBC", "https://feeds.bbci.co.uk/news/business/rss.xml")],
 }
-CACHE_FOR = timedelta(minutes=10)
+CACHE_FOR = timedelta(minutes=5)
 MAX_AGE = timedelta(hours=36)
 MAX_BYTES = 1_000_000
 PER_FEED = 20

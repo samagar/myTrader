@@ -31,7 +31,14 @@ RULES: list[tuple[str, int, tuple[str, ...]]] = [
     ("Leadership", 0, ("ceo", "cfo", "resigns", "steps down")),
 ]
 MAX_AGE = timedelta(hours=48)
-CACHE_FOR = timedelta(minutes=5)
+CACHE_OPEN = timedelta(minutes=2)  # stock news is read this often while the market is open
+CACHE_CLOSED = timedelta(minutes=20)  # and this often when it is shut
+
+
+def cache_for(now: datetime) -> timedelta:
+    from mytrader.portfolio.calendar import is_market_open
+
+    return CACHE_OPEN if is_market_open(now) else CACHE_CLOSED
 
 
 @dataclass(frozen=True)
@@ -133,7 +140,7 @@ class NewsFeed:
         now = self._clock()
         key = ",".join(sorted(set(symbols)))
         hit = self._cache.get(key)
-        if hit and now - hit[0] < CACHE_FOR:
+        if hit and now - hit[0] < cache_for(now):
             return hit[1]
         found: dict[str, Headline] = {}
         wanted = sorted(set(symbols))
@@ -151,7 +158,7 @@ class NewsFeed:
         """The market's latest headlines, not tied to your stocks; ones with a catalyst first."""
         now = self._clock()
         hit = self._cache.get("*")
-        if hit and now - hit[0] < CACHE_FOR:
+        if hit and now - hit[0] < cache_for(now):
             return hit[1]
         try:
             rows = await asyncio.to_thread(self._fetch, None)

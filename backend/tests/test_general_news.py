@@ -70,3 +70,22 @@ def test_story_pictures_come_from_media_tags_and_must_be_https():
     ims = [{"size": "large", "url": "https://i.test/l.jpg"}, {"size": "small", "url": "https://i.test/s.jpg"}]
     assert _alpaca_image(ims) == "https://i.test/s.jpg"
     assert _alpaca_image([{"size": "small", "url": "http://i.test/s.jpg"}]) == ""
+
+
+def test_stock_news_is_read_every_two_minutes_while_the_market_is_open_and_every_twenty_when_shut():
+    from datetime import timedelta
+
+    from mytrader.engine.news import CACHE_CLOSED, CACHE_OPEN, cache_for
+
+    open_ = datetime(2026, 11, 16, 15, 0, tzinfo=timezone.utc)  # 10:00 New York, a Monday session
+    shut = datetime(2026, 11, 14, 15, 0, tzinfo=timezone.utc)  # a Saturday
+    assert cache_for(open_) == CACHE_OPEN == timedelta(minutes=2)
+    assert cache_for(shut) == CACHE_CLOSED == timedelta(minutes=20)
+
+
+def test_the_world_us_and_business_feeds_are_read_at_most_every_five_minutes():
+    from datetime import timedelta
+
+    from mytrader.engine.general_news import CACHE_FOR
+
+    assert CACHE_FOR == timedelta(minutes=5)

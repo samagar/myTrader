@@ -70,12 +70,15 @@ export function usePoll<T>(path: string, ms: number): T | null {
   const [data, setData] = useState<T | null>(null);
   useEffect(() => {
     let current = true;
-    const load = () => getJson<T>(path).then((d) => current && setData(d), () => {});
+    // a hidden tab does not poll; it catches up as soon as it is shown again
+    const load = () => (document.hidden ? Promise.resolve() : getJson<T>(path).then((d) => current && setData(d), () => {}));
     load();
     const timer = setInterval(load, ms);
+    document.addEventListener("visibilitychange", load);
     return () => {
       current = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
     };
   }, [path, ms]);
   return data;
