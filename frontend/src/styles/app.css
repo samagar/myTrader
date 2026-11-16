@@ -1017,3 +1017,10 @@ circle.perf-line.folio { fill: var(--accent); }
 .pm h3 { margin: 14px 0 4px; font-size: 14px; }
 .pm-block ul { margin: 0; padding-left: 18px; }
 .pm-block li { margin-bottom: 6px; }
+.pm-chat { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; max-height: 220px; overflow-y: auto; }
+.pm-chat li { padding: 8px 10px; border-radius: 10px; background: var(--seg); max-width: 92%; }
+.pm-chat li.user { align-self: flex-end; background: var(--accent-soft, rgba(124,77,255,.15)); }
+.pm-prop { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.pm-ask { display: flex; gap: 8px; }
+.pm-ask input { flex: 1; min-width: 0; }
+.pm-rulelist li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }

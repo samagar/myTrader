@@ -500,7 +500,8 @@ export interface HistoryPoint { t: string; v: number | string }
 export interface MarketHistoryView { symbol: string; range: ChartRange; points: HistoryPoint[] }
 export interface PortfolioHistoryView { range: ChartRange; since: string | null; points: HistoryPoint[] }
 
-export interface PostMortemSuggestion { change: string; goal: "losses" | "profits"; evidence: string; confidence: "low" | "medium" | "high" }
+export interface RuleChange { key: string; label: string; value: string; from: string | null; to: string; reason?: string }
+export interface PostMortemSuggestion { change: string; goal: "losses" | "profits"; evidence: string; confidence: "low" | "medium" | "high"; rule: RuleChange | null }
 
 export interface PostMortemView {
   summary: { n: number; total: string };
@@ -508,3 +509,6 @@ export interface PostMortemView {
   saved: boolean;
   day: string;
 }
+
+export interface RuleRow { key: string; label: string; kind: "bool" | "number"; value: string; default: string; changed: boolean }
+export interface RulesView { rules: RuleRow[]; log: { at: string; label: string; old: string; new: string; reason: string }[] }

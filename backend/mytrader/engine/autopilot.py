@@ -22,6 +22,7 @@ from sqlalchemy import Boolean, Engine, Integer, String, Text, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from mytrader.ai.ledger import AiLedger
+from mytrader.engine.autopilot_rules import DEFAULTS
 from mytrader.db import Base, session_scope
 from mytrader.portfolio.calendar import NY, xnys
 from mytrader.portfolio.paper import PaperBook
@@ -36,17 +37,9 @@ PLAN_AT = dtime(9, 15)  # idea list and pre-market quotes are ready
 OPEN_AT = dtime(9, 31)  # orders go in once the market has opened
 LATEST_PLAN = dtime(15, 0)  # too late in the day to start a plan
 LATEST_OPEN = dtime(15, 30)
-ORB_AT = dtime(9, 40)  # the first 10 minutes (9:30-9:40) set the opening range
-ORB_UNTIL = dtime(11, 0)  # a day trade whose range has not broken by now is dropped
-ORB_MIN_PCT = Decimal("0.2")  # a range narrower than this share of the price is noise
-ORB_MAX_PCT = Decimal("4")  # wider than this and the stop would be too far away
-GAPDOWN_LONG_PCT = Decimal("-2")  # no long day trade on a stock gapping down this much while the market gaps down
-ORB_REWARD = Decimal("1.5")  # target is this many times the distance to the stop
 GIVE_UP_NO_IDEAS = dtime(9, 50)  # the morning list was still empty: record a skipped day
 IDEAS = 24
-MAX_NEW = 8
-MAX_POSITION_PCT = Decimal("35")  # no single position above this share of the account
-RISK_PCT = Decimal("1")  # of the account, per trade, at the stop
+MAX_NEW = 8  # the ceiling; the rule book can set it lower
 RESULTS_SHOWN = 12
 REVIEW_AT = dtime(16, 10)  # the day's results are written to Learn after the close
 KEEP_DAYS = 30
@@ -63,12 +56,11 @@ SYSTEM = (
     "account at your stop, capped by available cash and 35% of the account per position. Trades are "
     "filled in the order you list them, so put your best first; later ones may not fit the cash.\n"
     "- Swings are entered at the open and held up to 5 sessions. Day trades follow the opening-range rule: "
-    "the system waits for the first 10 minutes (9:30-9:40), then enters only if price breaks above the "
-    "range high (long) or below the range low (short), stops at the other side of the range, targets "
-    "1.5 times the stop distance and closes at the end of the session. For a day trade your side is the "
-    "direction you bet: a break the other way is ignored, so name the side the range should break. "
-    "Day longs are skipped on stocks gapping down 2% or more while the market gaps down. Your stop and "
-    "target are used only if the rule cannot run. "
+    "the system waits for the opening range (see rules_in_force for the minutes), then enters only on a break "
+    "in the direction you bet (a break the other way is ignored), stops at the other side of the range, targets "
+    "a multiple of the stop distance and closes at the end of the session. For a day trade, name the side you "
+    "expect the range to break. Long day trades on stocks gapping down while the market gaps down may be skipped. "
+    "Your own stop and target for a day trade are used only if the rule cannot run. "
     "Stops and targets close trades automatically.\n"
     "- Only trade symbols in the idea list. Set stop and target yourself (you may adjust the idea's "
     "plan): for a long the stop is below the live price and the target above; for a short the reverse. "
@@ -167,11 +159,25 @@ class Autopilot:
         clock: Callable[[], datetime],
         learn: Callable[[str, str | None, str], object] | None = None,
         prior_closes: Callable[[list[str]], Awaitable[dict]] | None = None,
+        rules: Callable[[], dict] | None = None,
     ) -> None:
         self._engine, self.book, self._client, self._ledger = engine, book, client, ledger
         self._ideas, self._prices, self._bars_since, self._notes, self._market = ideas, prices, bars_since, notes, market
         self._clock, self._learn, self._prior_closes = clock, learn, prior_closes
+        self._rules = rules or (lambda: dict(DEFAULTS))
         Base.metadata.create_all(engine, tables=[AutopilotDay.__table__, AutopilotFlag.__table__])
+
+    def _r(self) -> dict:
+        return self._rules()
+
+    def _orb_end(self) -> dtime:
+        """When the opening range is complete."""
+        total = 9 * 60 + 30 + int(self._r()["orb_minutes"])
+        return dtime(total // 60, total % 60)
+
+    def _orb_until(self) -> dtime:
+        total = 9 * 60 + 30 + int(self._r()["orb_until_minutes"])
+        return dtime(min(total // 60, 15), total % 60 if total // 60 < 15 else 0)
 
     # --- on / off ------------------------------------------------------------------------
 
@@ -226,6 +232,25 @@ class Autopilot:
             return
         bars = await self._bars_since(sorted({s for s, _ in open_}), min(t for _, t in open_), self._clock())
         self.book.resolve(bars)
+        self._stall_exits(bars)
+
+    def _stall_exits(self, bars: dict) -> None:
+        """Rule: a day trade that has not reached +0.3R after N minutes is closed at the last price."""
+        minutes = int(self._r()["day_stall_minutes"])
+        if not minutes:
+            return
+        now = self._clock()
+        for row in self.book.view({})["open"]:
+            if row["style"] != "day" or (now - row["opened_at"]).total_seconds() < minutes * 60:
+                continue
+            mine = [b for b in bars.get(row["symbol"], []) if b.ts > row["opened_at"]]
+            if not mine:
+                continue
+            entry, stop = row["entry"], row["stop"]
+            risk = abs(entry - stop) or Decimal("0.0001")
+            best = (max(b.high for b in mine) - entry) / risk if row["side"] == "long" else (entry - min(b.low for b in mine)) / risk
+            if best < Decimal("0.3"):
+                self.book.close_trade(row["id"], mine[-1].close)
 
     async def view(self) -> dict:
         await self.follow()
@@ -257,7 +282,7 @@ class Autopilot:
                 return None
         if rec and rec["status"] == "planned" and OPEN_AT <= t < LATEST_OPEN:
             await self.execute()
-        elif rec and rec["status"] == "executed" and ORB_AT <= t < LATEST_OPEN:
+        elif rec and rec["status"] == "executed" and self._orb_end() <= t < LATEST_OPEN:
             await self.breakouts()
         return rec["status"] if rec else None
 
@@ -293,16 +318,16 @@ class Autopilot:
         if block is None:
             self._save(day, status="failed", note="Sonnet did not return a plan.")
             return None
-        plan = self._clean(block.input, {p["symbol"] for p in picks})
+        plan = self._clean(block.input, {p["symbol"] for p in picks}, int(self._r()["max_new_trades"]))
         mk = facts.get("market") or {}
         plan["market"] = {k: mk.get(k) for k in ("regime", "vix", "vix_change_pct")}  # kept for the post-mortem
         self._save(day, status="planned", summary=plan["summary"], plan=plan)
         return plan
 
     @staticmethod
-    def _clean(raw: dict, allowed: set[str]) -> dict:
+    def _clean(raw: dict, allowed: set[str], max_new: int = MAX_NEW) -> dict:
         trades, seen = [], set()
-        for t in (raw.get("trades") or [])[:MAX_NEW * 2]:
+        for t in (raw.get("trades") or [])[:max_new * 2]:
             sym = str(t.get("symbol", "")).upper()
             if sym not in allowed or sym in seen or t.get("side") not in ("long", "short") or t.get("style") not in ("day", "swing"):
                 continue
@@ -316,7 +341,7 @@ class Autopilot:
         closes = [{"symbol": str(c.get("symbol", "")).upper(), "reason": _clip(c.get("reason"), 220)}
                   for c in (raw.get("closes") or [])[:10]]
         return {"summary": _clip(raw.get("summary"), 500), "learning": _clip(raw.get("learning"), 300),
-                "trades": trades[:MAX_NEW], "closes": closes}
+                "trades": trades[:max_new], "closes": closes}
 
     async def execute(self) -> list[dict]:
         """Place the plan: close what Sonnet closed, then open its trades at live prices, in order."""
@@ -330,7 +355,7 @@ class Autopilot:
         symbols = sorted({*(t["symbol"] for t in plan["trades"]), *(c["symbol"] for c in plan["closes"] if c["symbol"] in open_by_symbol)})
         prices = await self._prices(symbols) if symbols else {}
         results: list[dict] = []
-        late = self._clock().astimezone(NY).time() >= ORB_UNTIL  # too late to wait for a range: use Sonnet's levels
+        late = self._clock().astimezone(NY).time() >= self._orb_until()  # too late to wait for a range: use Sonnet's levels
         orb: dict[str, dict] = {}
         for c in plan["closes"]:
             row, price = open_by_symbol.get(c["symbol"]), prices.get(c["symbol"])
@@ -352,7 +377,7 @@ class Autopilot:
             equity = self.book.view({})["equity"]
             try:
                 row = self.book.open_trade(t["symbol"], t["side"], t["style"], price, Decimal(t["stop"]), Decimal(t["target"]),
-                                           "morning", self._setup(t["symbol"]), max_notional=equity * MAX_POSITION_PCT / 100)
+                                           "morning", self._setup(t["symbol"]), max_notional=equity * self._r()["max_position_pct"] / 100)
             except ValueError as exc:
                 results.append({"action": "open", "symbol": t["symbol"], "ok": False, "note": str(exc)})
                 continue
@@ -375,7 +400,7 @@ class Autopilot:
         local = now.astimezone(NY)
         day = local.date().isoformat()
         rec = self._day(day)
-        if rec is None or rec["status"] != "executed" or local.time() < ORB_AT:
+        if rec is None or rec["status"] != "executed" or local.time() < self._orb_end():
             return []
         plan = rec["plan"]
         orb = plan.get("orb") or {}
@@ -393,7 +418,7 @@ class Autopilot:
         for sym in waiting:
             o = orb[sym]
             if "high" not in o:
-                first = [b for b in bars.get(sym, []) if dtime(9, 30) <= b.ts.astimezone(NY).time() < ORB_AT]
+                first = [b for b in bars.get(sym, []) if dtime(9, 30) <= b.ts.astimezone(NY).time() < self._orb_end()]
                 if len(first) >= 5:  # a few missing minutes are fine; a handful of bars is not a range
                     o["high"], o["low"] = str(max(b.high for b in first)), str(min(b.low for b in first))
             gap = _gap(bars.get(sym), prior.get(sym))
@@ -414,13 +439,13 @@ class Autopilot:
         """Today's 9:30-9:40 range for each symbol and where the price is against it (for the Trade page)."""
         now = self._clock()
         local = now.astimezone(NY)
-        if not symbols or local.time() < ORB_AT or not xnys().is_session(local.date().isoformat()):
+        if not symbols or local.time() < self._orb_end() or not xnys().is_session(local.date().isoformat()):
             return {}
         bars = await self._bars_since(symbols, datetime.combine(local.date(), dtime(9, 30), NY), now)
         prices = await self._prices(symbols)
         out: dict[str, dict] = {}
         for sym in symbols:
-            first = [b for b in bars.get(sym, []) if dtime(9, 30) <= b.ts.astimezone(NY).time() < ORB_AT]
+            first = [b for b in bars.get(sym, []) if dtime(9, 30) <= b.ts.astimezone(NY).time() < self._orb_end()]
             if len(first) < 5:
                 continue
             high, low, price = max(b.high for b in first), min(b.low for b in first), prices.get(sym)
@@ -431,45 +456,47 @@ class Autopilot:
     def _enter_on_break(self, sym: str, o: dict, price: Decimal | None, t: dict, at: dtime,
                         gap: Decimal | None = None, market_gap: Decimal | None = None) -> dict | None:
         """Update `o` and return the result row if the symbol is settled for the day, else None."""
+        r, until = self._r(), self._orb_until()
+
         def done(state: str, note: str, ok: bool = False, **extra) -> dict:
             o["state"], o["note"] = state, note
             return {"action": "open", "symbol": sym, "ok": ok, "style": "day", "note": note, **extra}
 
         if "high" not in o:
-            return done("none", "No minute bars for the opening range, so no trade.") if at >= ORB_UNTIL else None
+            return done("none", "No minute bars for the opening range, so no trade.") if at >= until else None
         high, low = Decimal(o["high"]), Decimal(o["low"])
         mid = (high + low) / 2
         width = (high - low) / mid * 100 if mid else Decimal(0)
-        if width < ORB_MIN_PCT:
+        if width < r["orb_min_width_pct"]:
             return done("skipped", f"Range {low:.2f}-{high:.2f} is only {width:.2f}% wide: too narrow to trade.")
-        if width > ORB_MAX_PCT:
+        if width > r["orb_max_width_pct"]:
             return done("skipped", f"Range {low:.2f}-{high:.2f} is {width:.1f}% wide: stop would be too far.")
         if price is None:
-            return done("none", "No live price to judge the break.") if at >= ORB_UNTIL else None
+            return done("none", "No live price to judge the break.") if at >= until else None
         if price > high:
             side, stop = "long", low
         elif price < low:
             side, stop = "short", high
         else:
-            return done("none", f"Price stayed inside {low:.2f}-{high:.2f}: no break, no trade.") if at >= ORB_UNTIL else None
+            return done("none", f"Price stayed inside {low:.2f}-{high:.2f}: no break, no trade.") if at >= until else None
         if gap is not None:
             o["gap_pct"] = f"{gap:.1f}"
-        if side != t["side"]:  # rule: only trade a break in the direction Sonnet bet on
+        if side != t["side"] and r["orb_direction"]:  # rule: only trade a break in the direction Sonnet bet on
             o["against"] = True
-            if at >= ORB_UNTIL:
+            if at >= until:
                 return done("none", f"Rule: the range only broke {'up' if side == 'long' else 'down'}, against Sonnet's {t['side']} bet. No trade.")
             return None
-        if side == "long" and gap is not None and market_gap is not None and gap <= GAPDOWN_LONG_PCT and market_gap < 0:
+        if r["gapdown_long_skip"] and side == "long" and gap is not None and market_gap is not None and gap <= -r["gapdown_pct"] and market_gap < 0:
             return done("skipped", f"Rule: no long day trade on a stock gapping down {gap:.1f}% while the market gaps down {market_gap:.1f}%.")
         risk = abs(price - stop)
-        target = price + risk * ORB_REWARD if side == "long" else price - risk * ORB_REWARD
+        target = price + risk * r["orb_reward"] if side == "long" else price - risk * r["orb_reward"]
         equity = self.book.view({})["equity"]
         try:
             row = self.book.open_trade(sym, side, "day", price, stop, target, "morning", self._setup(sym),
-                                       max_notional=equity * MAX_POSITION_PCT / 100)
+                                       max_notional=equity * self._r()["max_position_pct"] / 100)
         except ValueError as exc:
             return done("skipped", str(exc))
-        note = f"Broke {'above' if side == 'long' else 'below'} the {low:.2f}-{high:.2f} opening range, with Sonnet's bet. {t['reason']}"
+        note = f"Broke {'above' if side == 'long' else 'below'} the {low:.2f}-{high:.2f} opening range, {"with" if side == t["side"] else "against"} Sonnet's bet. {t['reason']}"
         o["side"] = side
         return done("placed", note, ok=True, trade_id=row["id"], qty=row["qty"], entry=str(row["entry"]),
                     stop=str(stop), target=str(target.quantize(Decimal("0.01"))), side=side)
@@ -587,6 +614,7 @@ class Autopilot:
             "today": now.astimezone(NY).strftime("%A %Y-%m-%d"),
             "account": {"start": view["start_balance"], "equity": view["equity"], "cash": view["cash"],
                         "realized": view["realized"], "unrealized": view["unrealized"]},
+            "rules_in_force": {k: str(v) for k, v in self._r().items()},
             "market": self._market(), "ideas": ideas, "open_positions": open_, "recent_results": recent,
             "learnings": self._notes()[:8],
         }

@@ -656,6 +656,46 @@ async def postmortem_save(request: Request) -> Any:
     return {"saved": n}
 
 
+class PostMortemChatBody(BaseModel):
+    messages: list[dict] = Field(min_length=1, max_length=40)
+
+
+@router.post("/postmortem/chat")
+async def postmortem_chat(request: Request, body: PostMortemChatBody) -> Any:
+    """Talk over the latest post-mortem. Sonnet may propose rule changes; nothing is applied until /autopilot/rules."""
+    container = _container(request)
+    why = container.postmortem.unavailable()
+    if why:
+        raise HTTPException(409, detail=why)
+    try:
+        return to_json(await container.postmortem.chat(body.messages))
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, detail=str(exc)) from exc
+
+
+class RuleBody(BaseModel):
+    key: str
+    value: str
+    reason: str = ""
+
+
+@router.get("/autopilot/rules")
+async def autopilot_rules(request: Request) -> Any:
+    return to_json(_container(request).autopilot_rules.view())
+
+
+@router.post("/autopilot/rules")
+async def autopilot_set_rule(request: Request, body: RuleBody) -> Any:
+    """The owner accepts a change to one rule. Only rules in the catalog, within their limits."""
+    try:
+        change = _container(request).postmortem.apply(body.key, body.value, body.reason)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    return to_json({"change": change, **_container(request).autopilot_rules.view()})
+
+
 @router.get("/opening-range")
 async def opening_range(request: Request, symbols: str = "") -> Any:
     """Today's first-10-minute range for up to 12 symbols, empty before 9:40 ET."""

@@ -57,6 +57,7 @@ from mytrader.engine.autopilot import Autopilot
 from mytrader.providers.base import ProviderError
 from mytrader.portfolio.equity_log import EquityLog
 from mytrader.providers.history import MarketHistory
+from mytrader.engine.autopilot_rules import RuleBook
 from mytrader.engine.postmortem import PostMortem
 from mytrader.portfolio.paper import AutoAccount, AutoTrade, PaperBook
 from mytrader.engine.news_store import NewsStore
@@ -158,18 +159,20 @@ class Container:
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None
         self.morning = morning(self) if morning else None
+        self.autopilot_rules = RuleBook(engine, clock)
         self.autopilot = Autopilot(
-            engine, PaperBook(engine, clock, lambda: Decimal("1"), account=AutoAccount, trade=AutoTrade), client, self.ledger,
+            engine, PaperBook(engine, clock, lambda: self.autopilot_rules.values()["risk_pct"], account=AutoAccount, trade=AutoTrade), client, self.ledger,
             ideas=lambda: self.morning.view() if self.morning else {}, prices=self._autopilot_prices,
             bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
             market=self._autopilot_market, clock=clock, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
-            prior_closes=self._prior_closes,
+            prior_closes=self._prior_closes, rules=self.autopilot_rules.values,
         )
         self.postmortem = PostMortem(
             books={"autopilot": lambda: self.autopilot.book.view({})["closed"], "practice": lambda: self.paper.view({})["closed"]},
             minute=self._autopilot_bars_range, daily=self._postmortem_daily,
             context=lambda book, i: self.autopilot.trade_context(i) if book == "autopilot" else {}, clock=clock,
             client=client, ledger=self.ledger, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
+            rules=self.autopilot_rules,
         )
         self.equity_log = EquityLog(engine, clock)
         self.market_history = MarketHistory()
