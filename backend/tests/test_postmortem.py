@@ -156,9 +156,10 @@ async def test_saving_writes_the_findings_and_each_idea_to_learnings_once():
     with pytest.raises(ValueError):
         pm.save()
     await pm.run()
-    assert pm.save() == 2
-    assert [src for _, _, src in notes] == ["postmortem", "postmortem"]
-    assert notes[0][0].startswith("Post-mortem 2026-11-17. Went wrong: Three longs") and "Rule idea (losses, low confidence)" in notes[1][0]
+    assert pm.save() == 4  # did not go well, why, what we learned, and the one valid suggestion
+    assert [src for _, _, src in notes] == ["postmortem"] * 4
+    assert notes[0][0].startswith("Post-mortem 2026-11-17, did not go well: Three longs") and notes[1][0].startswith("Post-mortem 2026-11-17, why:")
+    assert "suggested change (losses, low confidence)" in notes[3][0]
     assert pm.save() == 0  # not twice
 
 

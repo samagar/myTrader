@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getJson } from "../api/client";
 import type { AutopilotDay, AutopilotView, PaperRow } from "../api/types";
 import { PostMortemModal } from "../components/PostMortem";
+import { RulesInForce } from "../components/RulesInForce";
 import { formatMoney, formatPct, isNegative } from "../lib/format";
 
 const STATUS: Record<AutopilotDay["status"], string> = {
@@ -111,6 +112,7 @@ export function Autopilot() {
         <h2>Closed trades</h2>
         {a.closed.length === 0 ? <p className="lbl">None yet. Results appear here as stops, targets and day-end closes happen.</p> : <div className="ap-scroll"><table className="ap-table">{head}<tbody>{rows(a.closed)}</tbody></table></div>}
       </section>
+      <RulesInForce />
       <section aria-label="Earlier days">
         <h2>Earlier days</h2>
         <ul className="ap-days">

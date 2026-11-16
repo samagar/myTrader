@@ -656,25 +656,6 @@ async def postmortem_save(request: Request) -> Any:
     return {"saved": n}
 
 
-class PostMortemChatBody(BaseModel):
-    messages: list[dict] = Field(min_length=1, max_length=40)
-
-
-@router.post("/postmortem/chat")
-async def postmortem_chat(request: Request, body: PostMortemChatBody) -> Any:
-    """Talk over the latest post-mortem. Sonnet may propose rule changes; nothing is applied until /autopilot/rules."""
-    container = _container(request)
-    why = container.postmortem.unavailable()
-    if why:
-        raise HTTPException(409, detail=why)
-    try:
-        return to_json(await container.postmortem.chat(body.messages))
-    except ValueError as exc:
-        raise HTTPException(409, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(502, detail=str(exc)) from exc
-
-
 class RuleBody(BaseModel):
     key: str
     value: str
