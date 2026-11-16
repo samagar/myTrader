@@ -160,6 +160,7 @@ class Container:
         self.scanner = scanner(self) if scanner else None
         self.signal_engine = signal_engine(self) if signal_engine else None
         self.morning = morning(self) if morning else None
+        self.harvest_cache: dict | None = None  # the last tax-loss harvesting result and when it was worked out
         self.autopilot_rules = RuleBook(engine, clock)
         self.autopilot = Autopilot(
             engine, PaperBook(engine, clock, lambda: self.autopilot_rules.values()["risk_pct"], account=AutoAccount, trade=AutoTrade), client, self.ledger,

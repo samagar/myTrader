@@ -594,10 +594,17 @@ async def account_name(request: Request, body: NameBody) -> Any:
     return to_json(container.accounts.view())
 
 
+HARVEST_CACHE_SECONDS = 30 * 60
+
+
 @router.get("/harvest")
-async def harvest(request: Request) -> Any:
-    """Tax-loss harvesting candidates across all accounts, worked out when asked."""
+async def harvest(request: Request, refresh: bool = False) -> Any:
+    """Tax-loss harvesting candidates across all accounts. Kept for half an hour; `refresh` works it out again."""
     container = _container(request)
+    now = container.clock()
+    hit = container.harvest_cache
+    if hit is not None and not refresh and (now - hit["as_of"]).total_seconds() < HARVEST_CACHE_SECONDS:
+        return to_json({**hit["view"], "as_of": hit["as_of"], "cached": True})
     kinds = {mask(a): k for a, k in container.accounts.kinds().items()}
     lots = [harvest_mod.Lot(mask(a), kinds.get(mask(a), "regular"), sym, qty, cost, price)
             for a, sym, qty, cost, price in container.portfolio.lots()]
@@ -609,7 +616,9 @@ async def harvest(request: Request) -> Any:
             cache[symbol] = info.get("sector") if info else None
         return cache[symbol]
 
-    return to_json(await harvest_mod.find(lots, sector_of))
+    view = await harvest_mod.find(lots, sector_of)
+    container.harvest_cache = {"view": view, "as_of": now}
+    return to_json({**view, "as_of": now, "cached": False})
 
 
 # --- autopilot: Sonnet trades its own pretend $20k ----------------------------------------------

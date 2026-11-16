@@ -239,12 +239,31 @@ describe("Tax-loss harvest", () => {
       "/api/accounts": ACCOUNTS,
       "/api/harvest": {
         candidates: [{ symbol: "AAA", account: "••••1111", kind: "regular", qty: "100", avg_cost: "50", price: "40", loss: "1000", loss_pct: "20", sector: "Technology", replacements: ["XLK"], notes: ["Do not rebuy."] }],
-        total_loss: "1000", skipped_shorts: 0, caveats: ["Purchase dates are not available."],
+        total_loss: "1000", skipped_shorts: 0, caveats: ["Purchase dates are not available."], as_of: "2026-11-16T22:00:00Z", cached: true,
       },
     }).fn);
     render(<Portfolio live={live()} />);
     fireEvent.click(screen.getByRole("button", { name: "Tax-loss harvest" }));
     expect(await screen.findByText("XLK")).toBeInTheDocument();
     expect(screen.getByText(/Purchase dates are not available/)).toBeInTheDocument();
+  });
+
+  test("shows when it was worked out, refreshes on request, and opens a ticker on top without closing the list", async () => {
+    const view = {
+      candidates: [{ symbol: "AAA", account: "••••1111", kind: "regular", qty: "100", avg_cost: "50", price: "40", loss: "1000", loss_pct: "20", sector: "Technology", replacements: ["XLK"], notes: [] }],
+      total_loss: "1000", skipped_shorts: 0, caveats: [], as_of: "2026-11-16T22:00:00Z", cached: true,
+    };
+    const { fn, calls } = stubFetch({ "/api/accounts": ACCOUNTS, "/api/harvest": view });
+    vi.stubGlobal("fetch", fn);
+    render(<Portfolio live={live()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Tax-loss harvest" }));
+    expect(await screen.findByText(/Updated/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.includes("/api/harvest")).map((c) => c.url)).toEqual(["/api/harvest"]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("button", { name: "Refresh" });
+    expect(calls.some((c) => c.url === "/api/harvest?refresh=true")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "XLK" }));
+    expect(screen.getByRole("dialog", { name: "Tax-loss harvesting" })).toBeInTheDocument(); // still open underneath
+    expect(screen.getAllByRole("dialog").length).toBe(2);
   });
 });

@@ -445,6 +445,8 @@ export interface HarvestView {
   total_loss: Money;
   skipped_shorts: number;
   caveats: string[];
+  as_of: string;
+  cached: boolean;
 }
 
 export interface MarketRow {

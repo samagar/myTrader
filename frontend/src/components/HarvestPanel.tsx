@@ -3,17 +3,20 @@ import { getJson } from "../api/client";
 import type { HarvestView } from "../api/types";
 import { formatMoney, formatPct } from "../lib/format";
 
-/** Tax-loss harvesting, worked out when the panel opens. */
+/** Tax-loss harvesting. The server keeps the last result for half an hour, so opening is instant; Refresh works it out again. */
 export function HarvestPanel({ onClose, onOpen }: { onClose: () => void; onOpen: (symbol: string) => void }) {
   const [view, setView] = useState<HarvestView | "failed" | null>(null);
-  useEffect(() => {
-    let live = true;
-    getJson<HarvestView>("/api/harvest").then((v) => live && setView(v), () => live && setView("failed"));
-    return () => {
-      live = false;
-    };
-  }, []);
+  const [refreshing, setRefreshing] = useState(false);
+  const load = (refresh: boolean) => {
+    setRefreshing(refresh);
+    return getJson<HarvestView>(refresh ? "/api/harvest?refresh=true" : "/api/harvest").then(
+      (v) => setView(v),
+      () => setView((cur) => (cur && cur !== "failed" ? cur : "failed")), // a failed refresh keeps what was on screen
+    ).finally(() => setRefreshing(false));
+  };
+  useEffect(() => { load(false); }, []);
   const v = view && view !== "failed" ? view : null;
+  const updated = v ? new Date(v.as_of).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : null;
   return (
     <div className="modal-back" role="presentation" onClick={onClose}>
       <section className="modal" role="dialog" aria-modal="true" aria-label="Tax-loss harvesting" onClick={(e) => e.stopPropagation()}>
@@ -22,7 +25,11 @@ export function HarvestPanel({ onClose, onOpen }: { onClose: () => void; onOpen:
             <h2 className="signal-title">Tax-loss harvesting</h2>
             <span className="lbl">Holdings down enough to sell for a loss, across all accounts</span>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose}>Close</button>
+          <div className="row-gap">
+            {updated && <span className="lbl">Updated {updated}</span>}
+            <button type="button" className="icon-btn" disabled={refreshing} onClick={() => load(true)}>{refreshing ? "Refreshing…" : "Refresh"}</button>
+            <button type="button" className="icon-btn" onClick={onClose}>Close</button>
+          </div>
         </div>
         {view === null && <p className="lbl">Checking your holdings…</p>}
         {view === "failed" && <p className="down note" role="alert">Couldn't work that out. Check that Robinhood is connected.</p>}

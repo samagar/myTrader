@@ -173,7 +173,7 @@ export function Portfolio({ live }: { live: LiveState }) {
           )}
         </aside>
       </div>
-      {harvest && <HarvestPanel onClose={() => setHarvest(false)} onOpen={(s) => { setHarvest(false); setSymbol(s); }} />}
+      {harvest && <HarvestPanel onClose={() => setHarvest(false)} onOpen={setSymbol} />}
       {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}
     </main>
   );
