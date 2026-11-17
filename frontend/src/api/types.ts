@@ -539,3 +539,20 @@ export interface LongTermPick {
 }
 
 export interface LongTermView { as_of: string; stocks: LongTermPick[]; etfs: LongTermPick[]; screened: number; note: string }
+
+export interface CalendarItem {
+  date: string;
+  time: string;
+  kind: "macro" | "earnings" | "ipo";
+  title: string;
+  detail: string;
+  symbol?: string;
+  mine?: boolean;
+}
+export interface CalendarView {
+  as_of: string;
+  days: number;
+  macro: CalendarItem[];
+  earnings: CalendarItem[];
+  ipos: CalendarItem[];
+}

@@ -1051,3 +1051,12 @@ circle.perf-line.folio { fill: var(--accent); }
 .news-group:first-child { margin-top: 10px; }
 .ap-actions { display: flex; gap: 8px; }
 .ap-date { white-space: nowrap; font-size: 13px; }
+.cal-section h3 { margin: 14px 0 6px; font-size: 14px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.cal-row { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; margin-bottom: 8px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); list-style: none; }
+.cal-row[data-mine="true"] { border-left: 3px solid var(--up); }
+.cal-when { font-size: 14px; }
+.cal-what { font-size: 16px; }
+.cal-sym { margin-right: 4px; }
+.cal-mine { margin-left: 8px; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: var(--seg); color: var(--up); }
+.cal-detail { font-size: 14px; }
+.icon-btn .cal-dot { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--up); }

@@ -1,7 +1,8 @@
 import { ChatDock } from "./ChatDock";
 import { ChatFocusProvider } from "./ChatFocus";
 import { useEffect, useState } from "react";
-import type { LiveState, StatusView } from "../api/types";
+import { usePoll } from "../api/client";
+import type { CalendarView, LiveState, StatusView } from "../api/types";
 import { Learn } from "../pages/Learn";
 import { Autopilot } from "../pages/Autopilot";
 import { Booked } from "../pages/Booked";
@@ -12,6 +13,7 @@ import { useTheme } from "../lib/theme";
 import { GuardBar } from "./GuardBar";
 import { MarketBar } from "./MarketBar";
 import { NewsDrawer } from "./NewsDrawer";
+import { CalendarDrawer, soonForMe } from "./CalendarDrawer";
 import { SymbolPanel } from "./TickerSearch";
 import { MoversDrawer } from "./TopMovers";
 import { WatchlistModal } from "./WatchlistModal";
@@ -84,6 +86,8 @@ export function AppShell({ live }: { live: LiveState }) {
   const [theme, toggleTheme] = useTheme();
   const [news, setNews] = useState(false);
   const [movers, setMovers] = useState(false);
+  const [coming, setComing] = useState(false);
+  const soon = soonForMe(usePoll<CalendarView>("/api/calendar?days=7", 60 * 60_000));
   const [watch, setWatch] = useState(false);
   const [symbol, setSymbol] = useState<string | null>(null);
 
@@ -97,10 +101,11 @@ export function AppShell({ live }: { live: LiveState }) {
     window.location.hash = id;
     setTab(id);
   };
-  const toggle = (which: "news" | "movers") => {
+  const toggle = (which: "news" | "movers" | "coming") => {
     const narrow = window.innerWidth < 1200; // drawers overlay the page here, so keep one open at a time
-    if (which === "news") { setNews((n) => !n); if (narrow) setMovers(false); }
-    else { setMovers((m) => !m); if (narrow) setNews(false); }
+    if (which === "news") { setNews((n) => !n); if (narrow) { setMovers(false); setComing(false); } }
+    else if (which === "coming") { setComing((c) => !c); if (narrow) { setMovers(false); setNews(false); } }
+    else { setMovers((m) => !m); if (narrow) { setNews(false); setComing(false); } }
   };
   const pill = sourcePill(live.connected, live.status);
 
@@ -114,6 +119,7 @@ export function AppShell({ live }: { live: LiveState }) {
           {live.status?.demo && <span className="pill demo">Demo data</span>}
           <button type="button" className="icon-btn" aria-pressed={movers} onClick={() => toggle("movers")}>Movers</button>
           <button type="button" className="icon-btn" aria-pressed={news} onClick={() => toggle("news")}>News</button>
+          <button type="button" className="icon-btn" aria-pressed={coming} onClick={() => toggle("coming")}>Coming up{soon && <span className="cal-dot" role="img" aria-label="one of your stocks reports soon" />}</button>
           <button type="button" className="icon-btn" onClick={() => setWatch(true)}>Watchlist</button>
           <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
             {theme === "dark" ? "Light" : "Dark"}
@@ -146,6 +152,7 @@ export function AppShell({ live }: { live: LiveState }) {
         <div className="main-col"><Page tab={tab} live={live} /></div>
         {movers && <MoversDrawer inPlay={live.in_play} onOpen={setSymbol} onClose={() => setMovers(false)} />}
         {news && <NewsDrawer onClose={() => setNews(false)} />}
+        {coming && <CalendarDrawer onClose={() => setComing(false)} />}
       </div>
       {watch && <WatchlistModal onClose={() => setWatch(false)} onOpen={setSymbol} />}
       {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}

@@ -283,6 +283,14 @@ async def news(request: Request, scope: Literal["watch", "trending"] | None = Qu
     return to_json([{**_headline_json(h), "category": name} for name, h in ordered])
 
 
+@router.get("/calendar")
+async def calendar(request: Request, days: int = Query(7, ge=1, le=30)) -> Any:
+    """The next few IPOs, earnings and market-wide events. Your own stocks come first among earnings."""
+    container = _container(request)
+    mine = [*container.held_symbols(), *container.watchlist.symbols()]
+    return to_json(await container.calendar.upcoming(mine, days))
+
+
 @router.get("/news/search")
 async def news_search(request: Request, q: str = Query("", max_length=60), symbol: str | None = Query(None, max_length=6),
                       days: int = Query(90, ge=1, le=90)) -> Any:
