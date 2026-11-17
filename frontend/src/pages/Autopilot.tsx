@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getJson } from "../api/client";
 import type { AutopilotDay, AutopilotView, PaperRow } from "../api/types";
 import { PostMortemModal } from "../components/PostMortem";
-import { RulesInForce } from "../components/RulesInForce";
+import { RulesModal } from "../components/RulesInForce";
 import { formatMoney, formatPct, isNegative } from "../lib/format";
 
 const STATUS: Record<AutopilotDay["status"], string> = {
@@ -13,6 +13,9 @@ const STATUS: Record<AutopilotDay["status"], string> = {
 };
 const END: Record<string, string> = { open: "Open", target: "Hit target", stop: "Stopped out", timeout: "Timed out", manual: "Closed early" };
 
+const when = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+
 function Money({ v, signed = true }: { v: string | null; signed?: boolean }) {
   if (v === null) return <span>—</span>;
   return <span className={`num ${isNegative(v) ? "down" : Number(v) > 0 ? "up" : ""}`}>{formatMoney(v, { signed, cents: true })}</span>;
@@ -21,6 +24,7 @@ function Money({ v, signed = true }: { v: string | null; signed?: boolean }) {
 export function Autopilot() {
   const [view, setView] = useState<AutopilotView | null>(null);
   const [review, setReview] = useState(false);
+  const [rules, setRules] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -41,9 +45,10 @@ export function Autopilot() {
   const a = view.account;
   const ret = Number(a.start_balance) ? ((Number(a.equity) - Number(a.start_balance)) / Number(a.start_balance)) * 100 : 0;
   const today = view.days[0];
-  const rows = (list: PaperRow[]) => list.map((r) => (
+  const rows = (list: PaperRow[], dates = false) => list.map((r) => (
     <tr key={r.id}>
       <td><b>{r.symbol}</b> <span className={`side ${r.side === "long" ? "buy" : "short"}`}>{r.side === "long" ? "Long" : "Short"}</span> <span className="lbl">{r.style === "swing" ? "Swing" : "Day"}</span></td>
+      {dates && <td className="num ap-date">{when(r.opened_at)}<br />{when(r.closed_at)}</td>}
       <td className="num">{r.qty}</td>
       <td className="num">${Number(r.entry).toFixed(2)}</td>
       <td className="num">{r.exit_price ? `$${Number(r.exit_price).toFixed(2)}` : r.price ? `$${Number(r.price).toFixed(2)}` : "—"}</td>
@@ -53,8 +58,8 @@ export function Autopilot() {
       <td className="ap-why">{reasons.get(r.id) ?? ""}</td>
     </tr>
   ));
-  const head = (
-    <thead><tr><th>Trade</th><th>Shares</th><th>Entry</th><th>Now / exit</th><th>Stop / target</th><th>P&amp;L</th><th>Status</th><th>Sonnet's reason</th></tr></thead>
+  const head = (dates = false) => (
+    <thead><tr><th>Trade</th>{dates && <th>Opened / closed (ET)</th>}<th>Shares</th><th>Entry</th><th>Now / exit</th><th>Stop / target</th><th>P&amp;L</th><th>Status</th><th>Sonnet's reason</th></tr></thead>
   );
 
   return (
@@ -64,8 +69,12 @@ export function Autopilot() {
           <h1 className="page-title">Autopilot</h1>
           <p className="lbl">Sonnet trades its own pretend {formatMoney(a.start_balance)} every morning. Plan at 9:15, orders at the open, stops and targets followed all day. Nothing touches Robinhood.</p>
         </div>
-        <button type="button" className="btn btn-sm btn-primary" onClick={() => setReview(true)}>Post-mortem</button>
+        <div className="ap-actions">
+          <button type="button" className="btn btn-sm" onClick={() => setRules(true)}>Rules in force</button>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => setReview(true)}>Post-mortem</button>
+        </div>
       </div>
+      {rules && <RulesModal onClose={() => setRules(false)} />}
       {review && <PostMortemModal onClose={() => setReview(false)} />}
       {view.unavailable && <p className="note down" role="alert">{view.unavailable}</p>}
 
@@ -106,13 +115,12 @@ export function Autopilot() {
 
       <section aria-label="Open positions">
         <h2>Open positions</h2>
-        {a.open.length === 0 ? <p className="lbl">Nothing open.</p> : <div className="ap-scroll"><table className="ap-table">{head}<tbody>{rows(a.open)}</tbody></table></div>}
+        {a.open.length === 0 ? <p className="lbl">Nothing open.</p> : <div className="ap-scroll"><table className="ap-table">{head()}<tbody>{rows(a.open)}</tbody></table></div>}
       </section>
       <section aria-label="Closed trades">
         <h2>Closed trades</h2>
-        {a.closed.length === 0 ? <p className="lbl">None yet. Results appear here as stops, targets and day-end closes happen.</p> : <div className="ap-scroll"><table className="ap-table">{head}<tbody>{rows(a.closed)}</tbody></table></div>}
+        {a.closed.length === 0 ? <p className="lbl">None yet. Results appear here as stops, targets and day-end closes happen.</p> : <div className="ap-scroll"><table className="ap-table">{head(true)}<tbody>{rows(a.closed, true)}</tbody></table></div>}
       </section>
-      <RulesInForce />
       <section aria-label="Earlier days">
         <h2>Earlier days</h2>
         <ul className="ap-days">

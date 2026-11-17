@@ -76,6 +76,7 @@ export function PostMortemModal({ onClose }: { onClose: () => void }) {
               <button type="button" className="btn btn-sm btn-primary" disabled={saving || saved} onClick={save}>{saved ? "Saved to Learnings" : saving ? "Saving…" : "Save to Learnings"}</button>
               <button type="button" className="btn btn-sm" onClick={onClose}>{saved ? "Done" : "Don't save"}</button>
             </div>
+            <h3>Rules in force</h3>
             <RulesInForce />
           </>
         )}
