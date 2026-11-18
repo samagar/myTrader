@@ -1119,3 +1119,10 @@ circle.perf-line.folio { fill: var(--accent); }
 .news-page .drawer { position: static; flex: none; width: auto; max-height: none; border: 1px solid var(--border); border-radius: 16px; animation: none; backdrop-filter: none; }
 .news-page .drawer-head .icon-btn:not(.expand-btn) { display: none; }
 @media (max-width: 1100px) { .news-cols { grid-template-columns: 1fr; } }
+
+/* Trade tab refinements */
+.tr-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tr-search { width: min(340px, 100%); }
+.tr-bar { padding: 8px 14px; gap: 18px; }
+.tr-bar .chip-button { min-height: 30px; padding: 0 12px; font-size: 13px; }
+.tr-list { max-height: 68vh; overflow-y: auto; }

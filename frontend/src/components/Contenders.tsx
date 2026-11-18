@@ -52,7 +52,7 @@ export function buildIdeas(view: MorningView | null, signals: Signal[] | null): 
 }
 
 /** While the market is open, run the live rules on the top ideas and note which ones pass. */
-function useLiveTags(symbols: string[], marketOpen: boolean): Set<string> {
+export function useLiveTags(symbols: string[], marketOpen: boolean): Set<string> {
   const [passed, setPassed] = useState<Set<string>>(new Set());
   const key = symbols.join(",");
   useEffect(() => {

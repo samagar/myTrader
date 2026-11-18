@@ -102,7 +102,7 @@ describe("Manual practice and suggestions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
     fireEvent.click(screen.getByRole("button", { name: "Suggestions" }));
     const list = await screen.findByRole("region", { name: "Suggestions" });
-    await screen.findByText("AAA");
+    await within(list).findByText("AAA");
     expect(within(list).getByText("EEE")).toBeInTheDocument();
     expect(within(list).queryByText("FFF")).toBeNull(); // only the top five
     fireEvent.click(within(list).getByRole("button", { name: "Sell" }));
@@ -126,7 +126,7 @@ describe("Manual practice and suggestions", () => {
     render(<Trade live={live({ signals: [signal()] })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
     fireEvent.click(screen.getByRole("button", { name: "Suggestions" }));
-    expect(await screen.findByText("Passed Trade now rules")).toBeInTheDocument();
+    expect(await screen.findByText(/Passed Trade now rules/)).toBeInTheDocument();
   });
 });
 
@@ -147,4 +147,10 @@ test("closed trades are grouped by New York day, newest first, and cut off by th
   expect(groupClosed(rows, "5 days", now).map(([d]) => d)).toEqual(["2026-11-17", "2026-11-16"]);
   expect(groupClosed(rows, "Today", now).map(([d]) => d)).toEqual(["2026-11-17"]);
   expect(groupClosed(rows, "30 days", now)).toHaveLength(3);
+});
+
+test("the first trade is opened for you, so the details are never empty", async () => {
+  render(<Trade live={live()} />);
+  expect(await screen.findByRole("region", { name: "Trade facts" })).toBeInTheDocument();
+  expect(await screen.findByLabelText("OPEN1 details")).toBeInTheDocument();
 });

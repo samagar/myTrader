@@ -10,7 +10,7 @@ const STATUS = { buy_zone: "Buy zone now", wait_pullback: "Wait for a pullback",
 const KEY_FACTS = ["Profit margin", "Revenue growth", "Debt to equity", "Forward P/E"];
 
 /** One short range for how long the target might take, with the detail in the tooltip. */
-function timeText(time: LongTermPick["plan"]["time"]): { text: string; title: string } {
+export function timeText(time: LongTermPick["plan"]["time"]): { text: string; title: string } {
   const months = [time.analyst_months, time.pace_months].filter((m): m is number => !!m).sort((a, b) => a - b);
   if (months.length === 0) return { text: "Not enough history", title: "Too little price history to estimate how long the target might take." };
   const lo = months[0], hi = months[months.length - 1];

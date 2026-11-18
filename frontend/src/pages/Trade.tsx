@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { sendJson, usePoll } from "../api/client";
-import type { AutopilotView, LiveState, LongTermView, MorningView, PaperRow, PaperView } from "../api/types";
-import { buildIdeas } from "../components/Contenders";
+import type { AutopilotView, LiveState, LongTermPick, LongTermView, MorningView, PaperRow, PaperView } from "../api/types";
+import { buildIdeas, useLiveTags, type OpeningRange } from "../components/Contenders";
+import { timeText } from "../components/LongTermPicks";
 import { MarketPulse } from "../components/MarketPulse";
 import { SymbolPanel, TickerSearch } from "../components/TickerSearch";
 import { formatMoney, formatPct, isNegative } from "../lib/format";
@@ -39,6 +40,16 @@ function Money({ v }: { v: string | null }) {
 function Tile({ label, children, sub }: { label: string; children: React.ReactNode; sub?: string }) {
   return <div className="tr-tile"><span className="lbl tr-cap">{label}</span><b className="num tr-big">{children}</b>{sub && <span className="lbl">{sub}</span>}</div>;
 }
+
+const RANGE_WORDS = { above: "broke up", below: "broke down", inside: "inside range", unknown: "range" } as const;
+const rangeText = (r: OpeningRange) => `${RANGE_WORDS[r.state]} ${Number(r.low).toFixed(2)} to ${Number(r.high).toFixed(2)}`;
+const STATUS_WORD = { buy_zone: "In the buy zone", wait_pullback: "Wait for a pullback", wait_trend: "Wait for the trend" } as const;
+const longSub = (p: LongTermPick) => [
+  STATUS_WORD[p.plan.status],
+  `Entry $${Number(p.plan.entry_low).toFixed(0)} to $${Number(p.plan.entry_high).toFixed(0)}`,
+  p.plan.target ? `Target $${Number(p.plan.target).toFixed(0)}` : null,
+  p.plan.target ? timeText(p.plan.time).text : null,
+].filter(Boolean).join(" · ");
 
 const sideTag = (r: PaperRow) => <span className={`side ${r.side === "long" ? "buy" : "short"}`}>{r.side === "long" ? "Long" : "Short"}</span>;
 
@@ -100,7 +111,9 @@ export function Trade({ live }: { live: LiveState }) {
   const [side, setSide] = useState<Side>("Both");
   const [top, setTop] = useState(true);
   const [symbol, setSymbol] = useState<string | null>(null);
+  const [pinned, setPinned] = useState(false); // a ticker you searched for stays open when the lists change
   const [nonce, setNonce] = useState(0);
+  const marketOpen = live.status?.market_open === true;
 
   const autopilot = usePoll<AutopilotView>("/api/autopilot", 15_000);
   const paper = usePoll<PaperView>(`/api/paper?n=${nonce}`, 15_000);
@@ -118,11 +131,24 @@ export function Trade({ live }: { live: LiveState }) {
     && (side === "Both" || (side === "Long") === (r.side === "long"));
   const open = (account?.open ?? []).filter(fits);
   const closed = groupClosed((account?.closed ?? []).filter(fits), span);
-  const ideas = useMemo(() => buildIdeas(morning, live.signals).filter((i) => i.side !== "watch"), [morning, live.signals]);
+  const base = useMemo(() => buildIdeas(morning, live.signals).filter((i) => i.side !== "watch"), [morning, live.signals]);
+  const passed = useLiveTags(useMemo(() => base.slice(0, 5).map((i) => i.symbol), [base]), marketOpen);
+  const ideas = useMemo(() => base.map((i) => (passed.has(i.symbol) ? { ...i, tag: true } : i)), [base, passed]);
+  const dayNames = useMemo(() => ideas.filter((i) => i.style === "day").slice(0, 12).map((i) => i.symbol), [ideas]);
+  const ranges = usePoll<Record<string, OpeningRange>>(marketOpen && dayNames.length ? `/api/opening-range?symbols=${dayNames.join(",")}` : "/api/opening-range", 60_000);
   const shown = ideas
     .filter((i) => (kind === "All" || (kind === "Day" && i.style === "day") || (kind === "Swing" && i.style === "swing")) && (side === "Both" || (side === "Long") === (i.side === "buy")))
     .slice(0, top ? 5 : 40);
   const picks = [...(longterm?.stocks ?? []), ...(longterm?.etfs ?? [])];
+  const visible = mode === "real" ? (live.portfolio?.positions ?? []).map((p) => p.symbol)
+    : pane === "trades" ? [...open.map((r) => r.symbol), ...closed.flatMap(([, rows]) => rows.map((r) => r.symbol))]
+    : [...(kind === "Long-term" ? [] : shown.map((i) => i.symbol)), ...(kind === "All" || kind === "Long-term" ? picks.slice(0, kind === "Long-term" ? 10 : 4).map((p) => p.symbol) : [])];
+  const first = visible[0] ?? null;
+  const inList = symbol !== null && visible.includes(symbol);
+  useEffect(() => {
+    if (symbol === null || (!pinned && !inList)) setSymbol(first);
+  }, [first, inList, pinned, symbol]);
+  const pick = (s: string) => { setSymbol(s); setPinned(false); };
   const sel = [...(account?.open ?? []), ...(account?.closed ?? [])].find((r) => r.symbol === symbol) ?? null;
 
   const closeNow = async (id: number) => {
@@ -138,7 +164,7 @@ export function Trade({ live }: { live: LiveState }) {
           {(live.portfolio?.positions ?? []).length === 0 && <p className="lbl">No holdings.</p>}
           <ul className="plain">
             {(live.portfolio?.positions ?? []).map((p) => (
-              <Row key={p.symbol} symbol={p.symbol} selected={symbol === p.symbol} onPick={() => setSymbol(p.symbol)}
+              <Row key={p.symbol} symbol={p.symbol} selected={symbol === p.symbol} onPick={() => pick(p.symbol)}
                 sub={`${Number(p.qty)} shares`} right={<Money v={p.total_pnl} />} />
             ))}
           </ul>
@@ -148,12 +174,12 @@ export function Trade({ live }: { live: LiveState }) {
           {!account && <p className="lbl">Loading…</p>}
           {account && open.length === 0 && closed.length === 0 && <p className="lbl">{mode === "auto" ? "No Autopilot trades match this filter." : "No practice trades match this filter. Pick an idea and press Practice."}</p>}
           {open.length > 0 && <><h3 className="tr-day">Open now</h3><ul className="plain">{open.map((r) => (
-            <Row key={r.id} symbol={r.symbol} selected={symbol === r.symbol} onPick={() => setSymbol(r.symbol)} left={<>{sideTag(r)} <span className="lbl">{r.style === "swing" ? "Swing" : "Day"}</span></>}
+            <Row key={r.id} symbol={r.symbol} selected={symbol === r.symbol} onPick={() => pick(r.symbol)} left={<>{sideTag(r)} <span className="lbl">{r.style === "swing" ? "Swing" : "Day"}</span></>}
               sub={`Opened ${etDay(r.opened_at).slice(5)} ${etTime(r.opened_at)}`} right={<Money v={r.pnl} />} />
           ))}</ul></>}
           {closed.map(([day, rows]) => (
             <div key={day}><h3 className="tr-day">{dayHeading(day)}</h3><ul className="plain">{rows.map((r) => (
-              <Row key={r.id} symbol={r.symbol} selected={symbol === r.symbol} onPick={() => setSymbol(r.symbol)} left={<>{sideTag(r)} <span className="lbl">{r.style === "swing" ? "Swing" : "Day"}</span></>}
+              <Row key={r.id} symbol={r.symbol} selected={symbol === r.symbol} onPick={() => pick(r.symbol)} left={<>{sideTag(r)} <span className="lbl">{r.style === "swing" ? "Swing" : "Day"}</span></>}
                 sub={`${etTime(r.opened_at)} to ${etTime(r.closed_at)} · ${END[r.state]}`} right={<Money v={r.pnl} />} />
             ))}</ul></div>
           ))}
@@ -171,17 +197,17 @@ export function Trade({ live }: { live: LiveState }) {
       {morning === null && <p className="lbl">Loading…</p>}
       {morning && kind !== "Long-term" && shown.length === 0 && <p className="lbl">{morning.building ? "Building today's list. The first time takes a minute or two." : "Nothing matches this filter."}</p>}
       {kind !== "Long-term" && <ul className="plain">{shown.map((i) => (
-        <Row key={i.symbol} symbol={i.symbol} selected={symbol === i.symbol} onPick={() => setSymbol(i.symbol)}
+        <Row key={i.symbol} symbol={i.symbol} selected={symbol === i.symbol} onPick={() => pick(i.symbol)}
           left={<><span className={`side ${i.side}`}>{i.side === "buy" ? "Buy" : "Short"}</span> <span className="lbl">{i.bounce ? "Bounce" : i.style === "swing" ? "Swing" : "Day"}</span></>}
-          sub={i.tag ? "Passed Trade now rules" : undefined}
+          sub={[i.tag ? "Passed Trade now rules" : null, ranges?.[i.symbol] ? rangeText(ranges[i.symbol]) : null, `Conviction ${i.conviction}`].filter(Boolean).join(" · ")}
           right={i.change !== null ? <b className={`num ${isNegative(i.change) ? "down" : "up"}`}>{formatPct(i.change, { signed: true })}</b> : null} />
       ))}</ul>}
       {(kind === "All" || kind === "Long-term") && picks.length > 0 && (
         <>
           <h3 className="tr-day">Long-term to buy and hold</h3>
           <ul className="plain">{picks.slice(0, kind === "Long-term" ? 10 : 4).map((p) => (
-            <Row key={p.symbol} symbol={p.symbol} selected={symbol === p.symbol} onPick={() => setSymbol(p.symbol)} left={<span className="lbl">{longterm?.etfs.includes(p) ? "ETF" : "Stock"}</span>}
-              sub={p.plan.status_text} right={<b className="num up">{p.score}</b>} />
+            <Row key={p.symbol} symbol={p.symbol} selected={symbol === p.symbol} onPick={() => pick(p.symbol)} left={<span className="lbl">{longterm?.etfs.includes(p) ? "ETF" : "Stock"}</span>}
+              sub={longSub(p)} right={<span title="Quality score out of 100"><b className="num up">{p.score}</b></span>} />
           ))}</ul>
         </>
       )}
@@ -207,10 +233,11 @@ export function Trade({ live }: { live: LiveState }) {
   return (
     <main className="page" id="main">
       <div className="tr-top">
-        <div className="seg" role="group" aria-label="Mode">
-          {MODES.map((m) => <button key={m.id} type="button" className="seg-btn" aria-pressed={mode === m.id} onClick={() => { setMode(m.id); if (m.id === "auto" || m.id === "real") setPane("trades"); }}>{m.label}</button>)}
+        <div className="tr-left"><div className="seg" role="group" aria-label="Mode">
+          {MODES.map((m) => <button key={m.id} type="button" className="seg-btn" aria-pressed={mode === m.id} onClick={() => { setMode(m.id); setPinned(false); if (m.id === "auto" || m.id === "real") setPane("trades"); }}>{m.label}</button>)}
         </div>
-        <div className="tr-search"><MarketPulse /><TickerSearch onOpen={setSymbol} /></div>
+        <MarketPulse /></div>
+        <div className="tr-search"><TickerSearch onOpen={(s) => { setSymbol(s); setPinned(true); }} /></div>
       </div>
       {mode === "real" && <p className="lbl tr-note">Your Robinhood account, read only. Nothing here places a real order.</p>}
       {mode !== "real" && autopilot?.unavailable && mode === "auto" && <p className="note down" role="alert">{autopilot.unavailable}</p>}
