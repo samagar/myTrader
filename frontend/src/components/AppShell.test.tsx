@@ -34,19 +34,24 @@ beforeEach(() => {
 });
 
 describe("AppShell", () => {
-  test("nav has Play Trade, Booked trades, Portfolio, Learn and Settings", () => {
+  test("nav has Trade, Strategy, Learn and News, and More holds the rest", () => {
     render(<AppShell live={live()} />);
     const nav = screen.getByRole("navigation", { name: /main/i });
     const names = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
-    expect(names).toEqual(["Play Trade", "Booked trades", "Autopilot", "Portfolio", "Learn", "Settings"]);
+    expect(names).toEqual(["Trade", "Strategy", "Learn", "News"]);
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Booked trades", "Portfolio", "Settings"]);
   });
 
   test("tabs switch the page and mark the current one", () => {
     render(<AppShell live={live()} />);
-    expect(screen.getByRole("button", { name: "Play Trade" })).toHaveAttribute("aria-current", "page");
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("button", { name: "Trade" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Strategy" }));
+    expect(screen.getByRole("button", { name: "Strategy" })).toHaveAttribute("aria-current", "page");
+    expect(window.location.hash).toBe("#strategy");
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
     expect(window.location.hash).toBe("#settings");
   });
 
@@ -56,7 +61,7 @@ describe("AppShell", () => {
     expect(screen.getByRole("heading", { name: "Portfolio" })).toBeInTheDocument();
   });
 
-  test("movers and news are drawers that open and collapse", () => {
+  test("movers is a drawer that opens and collapses", () => {
     render(<AppShell live={live({ in_play: [{ symbol: "SMCI", change_pct: "5.2", rvol: "4.2" }] })} />);
     expect(screen.queryByRole("complementary", { name: "Top movements" })).toBeNull(); // closed until you ask
     fireEvent.click(screen.getByRole("button", { name: "Movers" }));
@@ -73,9 +78,10 @@ describe("AppShell", () => {
     expect(screen.getByText("2 of 5")).toBeInTheDocument();
   });
 
-  test("booked trades is its own tab", () => {
+  test("booked trades opens from the More menu", () => {
     render(<AppShell live={live()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Booked trades" }));
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Booked trades" }));
     expect(screen.getByRole("heading", { name: "Booked trades" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Trades booked" })).toBeInTheDocument();
   });

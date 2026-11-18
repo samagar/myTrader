@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { MorningEntry, Signal } from "../api/types";
 import { live, stubFetch } from "../test-fixtures";
-import { Trade } from "./Trade";
+import { Trade, groupClosed } from "./Trade";
 
 const entry = (symbol: string, over: Partial<MorningEntry> = {}): MorningEntry => ({
   symbol, side: "buy", style: "day", conviction: 70, close: "100.00", change_pct: "2.0", atr_pct: "3.0", two_pct_days: "40",
@@ -34,96 +34,117 @@ const symbolView = {
 };
 const paper = { start_balance: "20000", equity: "20000", cash: "20000", realized: "0", unrealized: "0", open: [], closed: [], stats: { trades: 0, win_rate: null, expectancy_r: null } };
 
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+const row = (id: number, symbol: string, over: Record<string, unknown> = {}) => ({
+  id, symbol, side: "long", style: "day", source: "morning", setup: "trend", qty: 10, entry: "50.00", stop: "48.00", target: "54.00", risk_usd: "20.00",
+  opened_at: hoursAgo(30), state: "open", exit_price: null, closed_at: null, pnl: "12.00", r_multiple: null, price: "51.20", ...over,
+});
+const account = {
+  start_balance: "20000", equity: "19500.00", cash: "15000.00", realized: "-163.00", unrealized: "12.00",
+  open: [row(1, "OPEN1")],
+  closed: [row(2, "LOSS1", { side: "short", state: "stop", pnl: "-163.00", r_multiple: "-1.00", exit_price: "50.70", opened_at: hoursAgo(5), closed_at: hoursAgo(4) })],
+  stats: { trades: 8, win_rate: "0.375", expectancy_r: "-0.20" },
+};
+const autopilot = {
+  enabled: true, unavailable: null, account,
+  days: [{ day: "2026-11-16", status: "executed", summary: "s", note: "", plan: { trades: [], closes: [] },
+    results: [{ action: "open", symbol: "LOSS1", ok: true, trade_id: 2, qty: 10, entry: "50.00", note: "Broke the range the wrong way after a gap down." }], created_at: "", executed_at: null }],
+};
+
 beforeEach(() => {
-  vi.stubGlobal("fetch", stubFetch({ "/api/morning": morning, "/api/paper": paper, "/api/accounts": { month: "2026-11-01", accounts: [], calendar: [] }, "/api/markets": [{ symbol: "SPY", name: "S&P 500", price: "500", change_pct: "0.4" }], "/api/symbol/AAA": symbolView, "/api/settings": { signals: { risk_per_trade_pct: "0.5", paper_mode: true } } }).fn);
+  vi.stubGlobal("fetch", stubFetch({
+    "/api/morning": morning, "/api/paper": paper, "/api/autopilot": autopilot, "/api/longterm": { as_of: "x", stocks: [], etfs: [], screened: 0, note: "" },
+    "/api/markets": [{ symbol: "SPY", name: "S&P 500", price: "500", change_pct: "0.4" }], "/api/symbol/AAA": symbolView,
+    "/api/symbol/OPEN1": { ...symbolView, info: { ...symbolView.info, symbol: "OPEN1" }, analysis: null },
+    "/api/symbol/LOSS1": { ...symbolView, info: { ...symbolView.info, symbol: "LOSS1" }, analysis: null },
+    "/api/settings": { signals: { risk_per_trade_pct: "0.5", paper_mode: true } },
+  }).fn);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const top = () => screen.findByRole("list", { name: "Top contenders" });
 
-describe("contenders", () => {
-  test("the top five come first, the rest after", async () => {
+describe("Auto practice", () => {
+  test("shows Autopilot's numbers, the open trade, and closed trades grouped by day with how they ended", async () => {
     render(<Trade live={live()} />);
-    const t = await top();
-    expect(within(t).getAllByRole("button")).toHaveLength(5);
-    expect(within(t).getByText("AAA")).toBeInTheDocument();
-    const rest = screen.getByRole("list", { name: "Other ideas" });
-    expect(within(rest).getByText("SHRT")).toBeInTheDocument();
+    expect(await screen.findByText("$19,500.00")).toBeInTheDocument();
+    expect(screen.getByText("38%")).toBeInTheDocument();
+    const list = screen.getByRole("region", { name: "Trades" });
+    expect(within(list).getByText("Open now")).toBeInTheDocument();
+    expect(within(list).getByText("OPEN1")).toBeInTheDocument();
+    expect(within(list).getByText(/Stopped out/)).toBeInTheDocument();
   });
 
-  test("pills show the arrow and type", async () => {
+  test("picking a closed trade shows its facts and Sonnet's reason beside the chart", async () => {
     render(<Trade live={live()} />);
-    await top();
-    const rest = screen.getByRole("list", { name: "Other ideas" });
-    expect(within(rest).getByRole("button", { name: /SHRT short swing/ })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /LOSS1/ }));
+    const facts = await screen.findByRole("region", { name: "Trade facts" });
+    expect(facts).toHaveTextContent("Broke the range the wrong way after a gap down.");
+    expect(facts).toHaveTextContent("$50.70");
+    expect(await screen.findByLabelText("LOSS1 details")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull(); // the details sit in the page, not a pop-up
   });
 
-  test("filters narrow the list", async () => {
+  test("the Side and Type filters narrow the trades", async () => {
     render(<Trade live={live()} />);
-    await top();
+    await screen.findByText("OPEN1");
     fireEvent.click(screen.getByRole("button", { name: "Short" }));
-    const t = screen.getByRole("list", { name: "Top contenders" });
-    expect(within(t).getAllByRole("button")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Watchlist" }));
-    expect(within(screen.getByRole("list", { name: "Top contenders" })).getByText("WATC")).toBeInTheDocument();
-  });
-
-  test("a live signal puts the Trade now tag on that idea", async () => {
-    render(<Trade live={live({ signals: [signal()] })} />);
-    const t = await top();
-    expect(within(t).getByRole("button", { name: /CCC buy day, Trade now/ })).toBeInTheDocument();
-    expect(within(t).getAllByText("Trade now")).toHaveLength(1);
-  });
-
-  test("an idea without the tag is still listed", async () => {
-    render(<Trade live={live({ signals: [] })} />);
-    const t = await top();
-    expect(within(t).queryByText("Trade now")).toBeNull();
-    expect(within(t).getByText("AAA")).toBeInTheDocument();
-  });
-
-  test("clicking a pill opens the details with levels and collapsed technicals", async () => {
-    render(<Trade live={live()} />);
-    const t = await top();
-    fireEvent.click(within(t).getByRole("button", { name: /AAA buy day/ }));
-    const modal = await screen.findByRole("dialog", { name: "AAA details" });
-    expect(await within(modal).findByText("Technicals")).toBeInTheDocument();
-    expect(within(modal).getByText("$97.00")).toBeInTheDocument();
-    expect(within(modal).getByRole("button", { name: "Practice" })).toBeInTheDocument();
-    const size = await within(modal).findByRole("group", { name: "Shares to trade" });
-    expect(size).toHaveTextContent("Practice"); // 0.5% of $20,000 is $100 over a $3 stop: 33 shares
-    expect(size).toHaveTextContent("Buy about 33 shares");
-    expect(within(modal).getByRole("button", { name: "Run live check" })).toBeInTheDocument();
-    expect(modal.querySelector("details")?.open).toBe(false);
+    const list = screen.getByRole("region", { name: "Trades" });
+    expect(within(list).queryByText("OPEN1")).toBeNull();
+    expect(within(list).getByText("LOSS1")).toBeInTheDocument();
   });
 });
 
-describe("page", () => {
-  test("the page is Play Trade and has no Consider for trading heading", () => {
+describe("Manual practice and suggestions", () => {
+  test("Suggestions lists the top five ideas, and Buy and Sell narrow them", async () => {
     render(<Trade live={live()} />);
-    expect(screen.getByRole("heading", { name: "Play Trade" })).toBeInTheDocument();
-    expect(screen.queryByText("Consider for trading")).toBeNull();
-    expect(screen.queryByRole("region", { name: "Trades booked" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Suggestions" }));
+    const list = await screen.findByRole("region", { name: "Suggestions" });
+    await screen.findByText("AAA");
+    expect(within(list).getByText("EEE")).toBeInTheDocument();
+    expect(within(list).queryByText("FFF")).toBeNull(); // only the top five
+    fireEvent.click(within(list).getByRole("button", { name: "Sell" }));
+    expect(within(list).getByText("SHRT")).toBeInTheDocument();
+    expect(within(list).queryByText("AAA")).toBeNull();
   });
 
-  test("the live check button sits in the header and its analysis shows below", async () => {
-    const calls = stubFetch({ "/api/morning": morning, "/api/paper": paper, "/api/symbol/AAA": symbolView, "/api/symbol/AAA/live": { state: "closed", message: "The market is closed." } });
-    vi.stubGlobal("fetch", calls.fn);
+  test("picking an idea opens the details in the page with levels and the live check", async () => {
     render(<Trade live={live()} />);
-    const t = await top();
-    fireEvent.click(within(t).getByRole("button", { name: /AAA buy day/ }));
-    const modal = await screen.findByRole("dialog", { name: "AAA details" });
-    fireEvent.click(await within(modal).findByRole("button", { name: "Run live check" }));
-    expect(await within(modal).findByText("The market is closed.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Suggestions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /AAA/ }));
+    const pane = await screen.findByLabelText("AAA details");
+    expect(await within(pane).findByText("Technicals")).toBeInTheDocument();
+    expect(within(pane).getByRole("button", { name: "Practice" })).toBeInTheDocument();
+    expect(within(pane).getByRole("button", { name: "Run live check" })).toBeInTheDocument();
+    expect(within(pane).queryByRole("button", { name: "Close" })).toBeNull();
   });
 
-  test("the stock panel has no chat of its own: Sonnet lives in the corner of every page", async () => {
-    render(<Trade live={live()} />);
-    const t = await top();
-    fireEvent.click(within(t).getByRole("button", { name: /AAA buy day/ }));
-    const modal = await screen.findByRole("dialog", { name: "AAA details" });
-    expect(within(modal).queryByRole("button", { name: /Ask Sonnet/ })).toBeNull();
+  test("a live signal tags the idea as passing the Trade now rules", async () => {
+    render(<Trade live={live({ signals: [signal()] })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Suggestions" }));
+    expect(await screen.findByText("Passed Trade now rules")).toBeInTheDocument();
   });
+});
+
+describe("Real accounts", () => {
+  test("shows your holdings read only, with a note that nothing places a real order", async () => {
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
+    expect(screen.getByText(/read only. Nothing here places a real order/i)).toBeInTheDocument();
+    const list = screen.getByRole("region", { name: "Holdings" });
+    expect(within(list).getByText("NVDA")).toBeInTheDocument();
+  });
+});
+
+test("closed trades are grouped by New York day, newest first, and cut off by the timeline", () => {
+  const now = new Date("2026-11-17T18:00:00Z");
+  const r = (id: number, closed: string) => ({ ...row(id, `S${id}`), closed_at: closed }) as never;
+  const rows = [r(1, "2026-11-17T15:00:00Z"), r(2, "2026-11-16T15:00:00Z"), r(3, "2026-11-01T15:00:00Z")];
+  expect(groupClosed(rows, "5 days", now).map(([d]) => d)).toEqual(["2026-11-17", "2026-11-16"]);
+  expect(groupClosed(rows, "Today", now).map(([d]) => d)).toEqual(["2026-11-17"]);
+  expect(groupClosed(rows, "30 days", now)).toHaveLength(3);
 });

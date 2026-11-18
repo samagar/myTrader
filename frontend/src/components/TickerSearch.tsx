@@ -7,6 +7,7 @@ import { formatPct, isNegative } from "../lib/format";
 import { SizeIdea } from "./SizeIdea";
 import { LiveCheckButton, LiveCheckResult, PlanTiles, useLiveCheck } from "./LiveCheck";
 import { PracticeButton } from "./PracticeButton";
+import { PriceChart } from "./PriceChart";
 
 function compact(n: number | null): string {
   if (n === null) return "—";
@@ -16,7 +17,7 @@ function compact(n: number | null): string {
 const num = (v: string | null, d = 2) => (v === null ? "—" : Number(v).toFixed(d));
 
 /** Basic facts for any ticker; the full analysis when it is one we analysed. */
-export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onClose: () => void; onChange: () => void }) {
+export function SymbolPanel({ symbol, onClose, onChange, inline = false }: { symbol: string; onClose: () => void; onChange: () => void; inline?: boolean }) {
   const [view, setView] = useState<SymbolView | "missing" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLElement>(null);
@@ -54,9 +55,8 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
   const t = v?.technicals ?? null;
   const oneLiner = v ? (v.info.summary.split(/(?<=[.!?])\s/)[0] ?? "").trim() : "";
   const about = [v?.info.sector, v?.info.market_cap != null && v.info.market_cap >= 1e6 ? `${compact(v.info.market_cap)} market cap` : null].filter(Boolean).join(" · ");
-  return (
-    <div className="modal-back" role="presentation" onClick={onClose}>
-      <section ref={box} className="modal" role="dialog" aria-modal="true" aria-label={`${symbol} details`} onClick={(e) => e.stopPropagation()}>
+  const panel = (
+      <section ref={box} className={inline ? "card symbol-pane" : "modal"} {...(inline ? { "aria-label": `${symbol} details` } : { role: "dialog", "aria-modal": true, "aria-label": `${symbol} details`, onClick: (e: React.MouseEvent) => e.stopPropagation() })}>
         <div className="row top">
           <div className="modal-title">
             <h2 className="signal-title">{symbol}</h2>
@@ -66,7 +66,7 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
           <div className="row-gap">
             {v && <LiveCheckButton check={check} />}
             {v && <button type="button" className="icon-btn" aria-pressed={v.watching} onClick={() => toggleWatch(v.watching)}>{v.watching ? "★ Watching" : "☆ Watch"}</button>}
-            <button type="button" className="icon-btn" onClick={onClose}>Close</button>
+            {!inline && <button type="button" className="icon-btn" onClick={onClose}>Close</button>}
           </div>
         </div>
         <LiveCheckResult symbol={symbol} check={check} />
@@ -83,6 +83,7 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
         {view === null && <p className="lbl">Loading…</p>}
         {view === "missing" && <p className="lbl">Couldn't find that ticker.</p>}
         {error && <p className="down note" role="alert">{error}</p>}
+        {inline && <PriceChart symbol={symbol} />}
         {v && (
           <div className="stack">
             <div className="row">
@@ -125,8 +126,8 @@ export function SymbolPanel({ symbol, onClose, onChange }: { symbol: string; onC
           </div>
         )}
       </section>
-    </div>
   );
+  return inline ? panel : <div className="modal-back" role="presentation" onClick={onClose}>{panel}</div>;
 }
 
 export function TickerSearch({ onOpen }: { onOpen: (symbol: string) => void }) {

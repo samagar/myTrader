@@ -1,10 +1,11 @@
 import { ChatDock } from "./ChatDock";
 import { ChatFocusProvider } from "./ChatFocus";
 import { useEffect, useState } from "react";
-import { usePoll } from "../api/client";
-import type { CalendarView, LiveState, StatusView } from "../api/types";
+import { useNewsBadge } from "../lib/useNewsBadge";
+import type { LiveState, StatusView } from "../api/types";
 import { Learn } from "../pages/Learn";
-import { Autopilot } from "../pages/Autopilot";
+import { News } from "../pages/News";
+import { Strategy } from "../pages/Strategy";
 import { Booked } from "../pages/Booked";
 import { Portfolio } from "../pages/Portfolio";
 import { Settings } from "../pages/Settings";
@@ -12,25 +13,27 @@ import { Trade } from "../pages/Trade";
 import { useTheme } from "../lib/theme";
 import { GuardBar } from "./GuardBar";
 import { MarketBar } from "./MarketBar";
-import { NewsDrawer } from "./NewsDrawer";
-import { CalendarDrawer, soonForMe } from "./CalendarDrawer";
 import { SymbolPanel } from "./TickerSearch";
 import { MoversDrawer } from "./TopMovers";
 import { WatchlistModal } from "./WatchlistModal";
 
 const TABS = [
-  { id: "trade", label: "Play Trade" },
-  { id: "booked", label: "Booked trades" },
-  { id: "autopilot", label: "Autopilot" },
-  { id: "portfolio", label: "Portfolio" },
+  { id: "trade", label: "Trade" },
+  { id: "strategy", label: "Strategy" },
   { id: "learn", label: "Learn" },
+  { id: "news", label: "News" },
+] as const;
+// pages that are not main tabs, reached from the More menu
+const MORE = [
+  { id: "booked", label: "Booked trades" },
+  { id: "portfolio", label: "Portfolio" },
   { id: "settings", label: "Settings" },
 ] as const;
-type TabId = (typeof TABS)[number]["id"];
+type TabId = (typeof TABS)[number]["id"] | (typeof MORE)[number]["id"];
 
 function tabFromHash(): TabId {
   const id = window.location.hash.replace(/^#/, "");
-  return TABS.find((t) => t.id === id)?.id ?? "trade";
+  return [...TABS, ...MORE].find((t) => t.id === id)?.id ?? "trade";
 }
 
 type Tone = "ok" | "warn" | "bad";
@@ -74,7 +77,8 @@ function Banners({ live }: { live: LiveState }) {
 function Page({ tab, live }: { tab: TabId; live: LiveState }) {
   if (tab === "trade") return <Trade live={live} />;
   if (tab === "booked") return <Booked live={live} />;
-  if (tab === "autopilot") return <Autopilot />;
+  if (tab === "strategy") return <Strategy />;
+  if (tab === "news") return <News />;
   if (tab === "portfolio") return <Portfolio live={live} />;
   if (tab === "learn") return <Learn />;
   if (tab === "settings") return <Settings live={live} />;
@@ -84,10 +88,9 @@ function Page({ tab, live }: { tab: TabId; live: LiveState }) {
 export function AppShell({ live }: { live: LiveState }) {
   const [tab, setTab] = useState<TabId>(tabFromHash);
   const [theme, toggleTheme] = useTheme();
-  const [news, setNews] = useState(false);
   const [movers, setMovers] = useState(false);
-  const [coming, setComing] = useState(false);
-  const soon = soonForMe(usePoll<CalendarView>("/api/calendar?days=7", 60 * 60_000));
+  const [more, setMore] = useState(false);
+  const badge = useNewsBadge();
   const [watch, setWatch] = useState(false);
   const [symbol, setSymbol] = useState<string | null>(null);
 
@@ -101,12 +104,6 @@ export function AppShell({ live }: { live: LiveState }) {
     window.location.hash = id;
     setTab(id);
   };
-  const toggle = (which: "news" | "movers" | "coming") => {
-    const narrow = window.innerWidth < 1200; // drawers overlay the page here, so keep one open at a time
-    if (which === "news") { setNews((n) => !n); if (narrow) { setMovers(false); setComing(false); } }
-    else if (which === "coming") { setComing((c) => !c); if (narrow) { setMovers(false); setNews(false); } }
-    else { setMovers((m) => !m); if (narrow) { setNews(false); setComing(false); } }
-  };
   const pill = sourcePill(live.connected, live.status);
 
   return (
@@ -117,10 +114,16 @@ export function AppShell({ live }: { live: LiveState }) {
         <span className="brand">myTrader</span>
         <div className="topbar-right">
           {live.status?.demo && <span className="pill demo">Demo data</span>}
-          <button type="button" className="icon-btn" aria-pressed={movers} onClick={() => toggle("movers")}>Movers</button>
-          <button type="button" className="icon-btn" aria-pressed={news} onClick={() => toggle("news")}>News</button>
-          <button type="button" className="icon-btn" aria-pressed={coming} onClick={() => toggle("coming")}>Coming up{soon && <span className="cal-dot" role="img" aria-label="one of your stocks reports soon" />}</button>
+          <button type="button" className="icon-btn" aria-pressed={movers} onClick={() => setMovers((m) => !m)}>Movers</button>
           <button type="button" className="icon-btn" onClick={() => setWatch(true)}>Watchlist</button>
+          <span className="more">
+            <button type="button" className="icon-btn" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore((m) => !m)}>More ▾</button>
+            {more && (
+              <ul className="more-menu" role="menu">
+                {MORE.map((m) => <li key={m.id} role="none"><button type="button" role="menuitem" className="more-item" onClick={() => { select(m.id); setMore(false); }}>{m.label}</button></li>)}
+              </ul>
+            )}
+          </span>
           <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
             {theme === "dark" ? "Light" : "Dark"}
           </button>
@@ -141,6 +144,7 @@ export function AppShell({ live }: { live: LiveState }) {
             onClick={() => select(t.id)}
           >
             {t.label}
+            {t.id === "news" && (badge.count > 0 || badge.mine) && <span className="tab-badge" aria-label={`${badge.count} new${badge.mine ? ", one of your stocks reports soon" : ""}`}>{badge.count > 0 ? badge.count : "•"}</span>}
           </button>
         ))}
       </nav>
@@ -151,8 +155,6 @@ export function AppShell({ live }: { live: LiveState }) {
       <div className="with-drawer">
         <div className="main-col"><Page tab={tab} live={live} /></div>
         {movers && <MoversDrawer inPlay={live.in_play} onOpen={setSymbol} onClose={() => setMovers(false)} />}
-        {news && <NewsDrawer onClose={() => setNews(false)} />}
-        {coming && <CalendarDrawer onClose={() => setComing(false)} />}
       </div>
       {watch && <WatchlistModal onClose={() => setWatch(false)} onOpen={setSymbol} />}
       {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}
