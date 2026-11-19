@@ -264,6 +264,18 @@ class SignalEngine:
         await self._alert(made, guard)
         return made
 
+    async def chart_candles(self, symbol: str, span: str, now: datetime) -> list[Bar]:
+        """Candles for the trade chart. 1D is the latest session in 5-minute bars, 5D the last five
+        sessions in 15-minute bars, and 1M, 6M and 1Y are daily."""
+        if span in ("1D", "5D"):
+            frame, sessions, back = ("5Min", 1, 6) if span == "1D" else ("15Min", 5, 10)
+            bars = (await self._fetch(self._intraday, [symbol], frame, now - timedelta(days=back), now)).get(symbol, [])
+            days = sorted({b.ts.astimezone(NY).date() for b in bars})[-sessions:]
+            return [b for b in bars if b.ts.astimezone(NY).date() in days]
+        length = {"1M": 35, "6M": 190, "1Y": 370}.get(span, 35)
+        bars = (await self._fetch(self._daily, [symbol], "1Day", now - timedelta(days=length), now)).get(symbol, [])
+        return bars
+
     async def bars_since(self, symbols: list[str], start: datetime, now: datetime) -> dict[str, list[Bar]]:
         """Real minute bars for following practice trades."""
         return await self._fetch(self._intraday, symbols, "1Min", start, now)

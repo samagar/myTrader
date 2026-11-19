@@ -283,6 +283,19 @@ async def news(request: Request, scope: Literal["watch", "trending"] | None = Qu
     return to_json([{**_headline_json(h), "category": name} for name, h in ordered])
 
 
+@router.get("/chart/{symbol}")
+async def chart(request: Request, symbol: str, span: Literal["1D", "5D", "1M", "6M", "1Y"] = "1D") -> Any:
+    """Candles for one stock: minutes for a day or week, daily bars for longer."""
+    container = _container(request)
+    symbol = symbol.upper()
+    if not re.fullmatch(r"[A-Z0-9.\-]{1,8}", symbol):
+        raise HTTPException(422, detail="That doesn't look like a ticker.")
+    engine = container.signal_engine
+    bars = await engine.chart_candles(symbol, span, container.clock()) if engine is not None and not container.demo else []
+    return to_json({"symbol": symbol, "span": span, "candles": [
+        {"t": int(b.ts.timestamp()), "o": b.open, "h": b.high, "l": b.low, "c": b.close, "v": b.volume} for b in bars]})
+
+
 @router.get("/calendar")
 async def calendar(request: Request, days: int = Query(7, ge=1, le=30)) -> Any:
     """The next few IPOs, earnings and market-wide events. Your own stocks come first among earnings."""
@@ -537,6 +550,7 @@ class PaperTradeBody(BaseModel):
     source: Literal["morning", "trade_now", "search"]
     setup: str | None = Field(None, max_length=40)
     again: bool = False  # a separate practice trade in a stock that already has one open
+    qty: int | None = Field(None, ge=1, le=1_000_000)  # your own share count; left out, it is sized by risk
 
 
 @router.post("/paper/trade")
@@ -550,7 +564,7 @@ async def paper_trade(request: Request, body: PaperTradeBody) -> Any:
     if price is None:
         raise HTTPException(502, detail="No live price for that ticker right now. Try again.")
     try:
-        container.paper.open_trade(symbol, body.side, body.style, price, body.stop, body.target, body.source, body.setup, body.again)
+        container.paper.open_trade(symbol, body.side, body.style, price, body.stop, body.target, body.source, body.setup, body.again, qty=body.qty)
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from None
     return to_json(await _paper_view(container))

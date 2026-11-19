@@ -120,7 +120,7 @@ class PaperBook:
 
     def open_trade(self, symbol: str, side: str, style: str, price: Decimal, stop: Decimal, target: Decimal,
                    source: str, setup: str | None = None, again: bool = False,
-                   max_notional: Decimal | None = None) -> dict:
+                   max_notional: Decimal | None = None, qty: int | None = None) -> dict:
         """Fill at `price`. Refuses a plan whose stop or target sits on the wrong side of it, and a
         second open trade in the same stock unless `again` says it is meant (a separate lot)."""
         if side not in ("long", "short") or style not in ("day", "swing"):
@@ -140,10 +140,14 @@ class PaperBook:
             power = start + realized - invested
             risk_each = abs(price - stop)
             budget = (start + realized) * self._risk_pct() / 100
-            qty = int((budget / risk_each).to_integral_value(ROUND_FLOOR))
-            qty = min(qty, int((power / price).to_integral_value(ROUND_FLOOR)))
-            if max_notional is not None:
-                qty = min(qty, int((max_notional / price).to_integral_value(ROUND_FLOOR)))
+            if qty is not None:  # the owner chose the size, so refuse rather than shrink it
+                if qty * price > power:
+                    raise ValueError(f"{qty} shares cost ${qty * price:,.2f}, and only ${power:,.2f} of practice cash is free.")
+            else:
+                qty = int((budget / risk_each).to_integral_value(ROUND_FLOOR))
+                qty = min(qty, int((power / price).to_integral_value(ROUND_FLOOR)))
+                if max_notional is not None:
+                    qty = min(qty, int((max_notional / price).to_integral_value(ROUND_FLOOR)))
             if qty < 1:
                 raise ValueError("Not enough practice cash for even one share of that.")
             trade = self._T(

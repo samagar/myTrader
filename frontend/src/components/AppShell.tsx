@@ -15,7 +15,6 @@ import { GuardBar } from "./GuardBar";
 import { MarketBar } from "./MarketBar";
 import { SymbolPanel } from "./TickerSearch";
 import { MoversDrawer } from "./TopMovers";
-import { WatchlistModal } from "./WatchlistModal";
 
 const TABS = [
   { id: "trade", label: "Trade" },
@@ -91,7 +90,6 @@ export function AppShell({ live }: { live: LiveState }) {
   const [movers, setMovers] = useState(false);
   const [more, setMore] = useState(false);
   const badge = useNewsBadge();
-  const [watch, setWatch] = useState(false);
   const [symbol, setSymbol] = useState<string | null>(null);
 
   useEffect(() => {
@@ -115,7 +113,6 @@ export function AppShell({ live }: { live: LiveState }) {
         <div className="topbar-right">
           {live.status?.demo && <span className="pill demo">Demo data</span>}
           <button type="button" className="icon-btn" aria-pressed={movers} onClick={() => setMovers((m) => !m)}>Movers</button>
-          <button type="button" className="icon-btn" onClick={() => setWatch(true)}>Watchlist</button>
           <span className="more">
             <button type="button" className="icon-btn" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore((m) => !m)}>More ▾</button>
             {more && (
@@ -156,7 +153,6 @@ export function AppShell({ live }: { live: LiveState }) {
         <div className="main-col"><Page tab={tab} live={live} /></div>
         {movers && <MoversDrawer inPlay={live.in_play} onOpen={setSymbol} onClose={() => setMovers(false)} />}
       </div>
-      {watch && <WatchlistModal onClose={() => setWatch(false)} onOpen={setSymbol} />}
       {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}
       <ChatDock tab={tab} symbol={focus} />
     </div>

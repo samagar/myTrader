@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ApiError, sendJson, usePoll } from "../api/client";
-import type { PaperView } from "../api/types";
+import type { PaperView, SettingsView } from "../api/types";
+import { sizeFor } from "./SizeIdea";
 
 interface Props {
   symbol: string;
@@ -11,21 +12,31 @@ interface Props {
   source: "morning" | "trade_now" | "search";
   setup?: string | null;
   compact?: boolean;
+  /** Let the owner type the share count. `entry` is the price the suggested size is worked out from. */
+  askShares?: { entry: number };
 }
 
 /** Practice an idea with pretend money: filled at the live price, followed with real bars. */
-export function PracticeButton({ symbol, side, style, stop, target, source, setup, compact }: Props) {
+export function PracticeButton({ symbol, side, style, stop, target, source, setup, compact, askShares }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const polled = usePoll<PaperView>("/api/paper", 30_000);
   const [latest, setLatest] = useState<PaperView | null>(null);
+  const settings = usePoll<SettingsView>("/api/settings", 300_000);
+  const account = latest ?? polled;
+  const pct = Number(settings?.signals?.risk_per_trade_pct ?? NaN);
+  const suggested = askShares && account && Number.isFinite(pct) ? sizeFor(Number(account.equity), Number(account.cash), pct, askShares.entry, Number(stop)).shares : 0;
+  const [typed, setTyped] = useState<string | null>(null); // what the owner typed; until then the suggestion shows
+  const shares = typed ?? (suggested > 0 ? String(suggested) : "");
+  const count = Number(shares);
+  const valid = !askShares || (Number.isInteger(count) && count >= 1);
   // practice trades already open in this stock, so the user sees it before adding another
   const existing = (latest ?? polled)?.open.filter((r) => r.symbol === symbol) ?? [];
   const go = async () => {
     setBusy(true);
     setMessage(null);
     try {
-      const view = await sendJson<PaperView>("POST", "/api/paper/trade", { symbol, side, style, stop, target, source, setup: setup ?? null, again: existing.length > 0 });
+      const view = await sendJson<PaperView>("POST", "/api/paper/trade", { symbol, side, style, stop, target, source, setup: setup ?? null, again: existing.length > 0, ...(askShares ? { qty: count } : {}) });
       setLatest(view);
       const row = view.open.filter((r) => r.symbol === symbol).pop();
       setMessage({
@@ -40,7 +51,10 @@ export function PracticeButton({ symbol, side, style, stop, target, source, setu
       setBusy(false);
     }
   };
-  const label = existing.length ? (compact ? "Add another" : "Practice again") : compact ? "Practice" : "Practice this";
+  const cost = askShares && valid ? count * askShares.entry : 0;
+  const risk = askShares && valid ? count * Math.abs(askShares.entry - Number(stop)) : 0;
+  const label = askShares ? (existing.length ? "Place another practice order" : "Place practice order")
+    : existing.length ? (compact ? "Add another" : "Practice again") : compact ? "Practice" : "Practice this";
   return (
     <div className="practice-action">
       {existing.length > 0 && (
@@ -54,7 +68,14 @@ export function PracticeButton({ symbol, side, style, stop, target, source, setu
           ))}
         </p>
       )}
-      <button type="button" className={compact && !existing.length ? "primary" : undefined} onClick={go} disabled={busy} title={existing.length ? "Adds a separate practice trade in the same stock" : "Pretend money, live price"}>{busy ? "Filling…" : label}</button>
+      {askShares && (
+        <div className="shares-row">
+          <label className="lbl tr-cap" htmlFor={`shares-${symbol}`}>Shares</label>
+          <input id={`shares-${symbol}`} type="number" min={1} step={1} inputMode="numeric" value={shares} onChange={(e) => setTyped(e.target.value)} />
+          <span className="lbl">{suggested > 0 ? `Suggested ${suggested} (risks ${pct}% at the stop)` : "Enter a share count"}{valid && count > 0 ? ` · about $${cost.toFixed(0)} in, risking $${risk.toFixed(0)}` : ""}</span>
+        </div>
+      )}
+      <button type="button" className={compact && !existing.length ? "primary" : undefined} onClick={go} disabled={busy || !valid} title={existing.length ? "Adds a separate practice trade in the same stock" : "Pretend money, live price"}>{busy ? "Filling…" : label}</button>
       {!compact && <span className="lbl"> Pretend money, live price</span>}
       {message && <p className={`note ${message.ok ? "up" : "down"}`} role="status">{message.text}</p>}
     </div>

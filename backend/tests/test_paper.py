@@ -86,3 +86,13 @@ def test_a_second_open_trade_in_the_same_stock_needs_again(book):
         book.open_trade("X", "long", "day", D("50"), D("49"), D("52"), "morning")
     second = book.open_trade("X", "long", "day", D("50"), D("49"), D("52"), "morning", again=True)
     assert second["qty"] > 0
+
+
+def test_your_own_share_count_is_used_as_given(book):
+    t = book.open_trade("X", "long", "day", D("50"), D("49"), D("52"), "morning", qty=7)
+    assert t["qty"] == 7 and t["risk_usd"] == D("7.00")
+
+
+def test_your_own_share_count_is_refused_not_shrunk_when_cash_is_short(book):
+    with pytest.raises(ValueError, match="practice cash"):
+        book.open_trade("X", "long", "day", D("500"), D("499"), D("502"), "morning", qty=1000)

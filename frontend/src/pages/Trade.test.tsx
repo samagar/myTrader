@@ -79,7 +79,7 @@ describe("Auto practice", () => {
   test("picking a closed trade shows its facts and Sonnet's reason beside the chart", async () => {
     render(<Trade live={live()} />);
     fireEvent.click(await screen.findByRole("button", { name: /LOSS1/ }));
-    const facts = await screen.findByRole("region", { name: "Trade facts" });
+    const facts = await screen.findByRole("region", { name: "Facts" });
     expect(facts).toHaveTextContent("Broke the range the wrong way after a gap down.");
     expect(facts).toHaveTextContent("$50.70");
     expect(await screen.findByLabelText("LOSS1 details")).toBeInTheDocument();
@@ -117,9 +117,42 @@ describe("Manual practice and suggestions", () => {
     fireEvent.click(await screen.findByRole("button", { name: /AAA/ }));
     const pane = await screen.findByLabelText("AAA details");
     expect(await within(pane).findByText("Technicals")).toBeInTheDocument();
-    expect(within(pane).getByRole("button", { name: "Practice" })).toBeInTheDocument();
+    expect(within(pane).getByRole("button", { name: "Place practice order" })).toBeInTheDocument();
     expect(within(pane).getByRole("button", { name: "Run live check" })).toBeInTheDocument();
     expect(within(pane).queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  test("the practice order asks for your share count, suggests one, and sends what you typed", async () => {
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
+    const f = stubFetch({
+      "/api/morning": morning, "/api/paper": paper, "/api/autopilot": autopilot, "/api/longterm": { as_of: "x", stocks: [], etfs: [], screened: 0, note: "" },
+      "/api/markets": [], "/api/symbol/AAA": symbolView, "/api/watchlist": [], "/api/chart/AAA": { symbol: "AAA", span: "1D", candles: [] },
+      "/api/settings": { signals: { risk_per_trade_pct: "0.5", paper_mode: true } },
+      "/api/paper/trade": (init?: RequestInit) => json({ ...paper, open: [row(9, "AAA", { qty: JSON.parse(String(init?.body)).qty })] }),
+    });
+    vi.stubGlobal("fetch", f.fn);
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Suggestions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /AAA/ }));
+    const input = await screen.findByLabelText("Shares");
+    await screen.findByText(/Suggested 33/); // 0.5% of $20,000 over a $3 stop
+    expect(input).toHaveValue(33);
+    fireEvent.change(input, { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Place practice order" }));
+    await screen.findByText(/Filled 12 shares/);
+    const post = f.calls.find((c) => c.url === "/api/paper/trade");
+    expect(JSON.parse(String(post?.init?.body)).qty).toBe(12);
+  });
+
+  test("a share count that is not a whole number cannot be sent", async () => {
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Suggestions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /AAA/ }));
+    const input = await screen.findByLabelText("Shares");
+    fireEvent.change(input, { target: { value: "2.5" } });
+    expect(screen.getByRole("button", { name: "Place practice order" })).toBeDisabled();
   });
 
   test("a live signal tags the idea as passing the Trade now rules", async () => {
@@ -134,7 +167,7 @@ describe("Real accounts", () => {
   test("shows your holdings read only, with a note that nothing places a real order", async () => {
     render(<Trade live={live()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
-    expect(screen.getByText(/read only. Nothing here places a real order/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/read only. Nothing here places a real order/i).length).toBeGreaterThan(0);
     const list = screen.getByRole("region", { name: "Holdings" });
     expect(within(list).getByText("NVDA")).toBeInTheDocument();
   });
@@ -151,6 +184,37 @@ test("closed trades are grouped by New York day, newest first, and cut off by th
 
 test("the first trade is opened for you, so the details are never empty", async () => {
   render(<Trade live={live()} />);
-  expect(await screen.findByRole("region", { name: "Trade facts" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Facts" })).toBeInTheDocument();
   expect(await screen.findByLabelText("OPEN1 details")).toBeInTheDocument();
+});
+
+describe("Watchlist and long-term", () => {
+  test("Watchlist sits beside Suggestions and lists your watched stocks", async () => {
+    vi.stubGlobal("fetch", stubFetch({
+      "/api/morning": morning, "/api/paper": paper, "/api/autopilot": autopilot, "/api/longterm": { as_of: "x", stocks: [], etfs: [], screened: 0, note: "" },
+      "/api/markets": [], "/api/watchlist": ["WATC", "ZZZ"], "/api/symbol/WATC": symbolView, "/api/chart/WATC": { symbol: "WATC", span: "1D", candles: [] },
+    }).fn);
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Watchlist" }));
+    const list = await screen.findByRole("region", { name: "Watchlist" });
+    expect(within(list).getByText("WATC")).toBeInTheDocument();
+    expect(within(list).getByText("ZZZ")).toBeInTheDocument();
+  });
+
+  test("Long-term is a button in Suggestions that jumps to that section", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const plan = { status: "buy_zone", status_text: "x", entry_low: "100", entry_high: "105", target: "130", target_note: "", upside_pct: "20", review_below: "90", downside_pct: "10", time: { analyst_months: 12, pace_months: null, pace_label: "", pace_pct: null } };
+    vi.stubGlobal("fetch", stubFetch({
+      "/api/morning": morning, "/api/paper": paper, "/api/autopilot": autopilot, "/api/markets": [],
+      "/api/longterm": { as_of: "x", stocks: [{ symbol: "LTCO", name: "Long Co", sector: "Tech", price: "100", score: 90, facts: ["Strong margins"], flags: [], plan }], etfs: [], screened: 1, note: "" },
+    }).fn);
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Suggestions" }));
+    expect(await screen.findByText("Long-term to buy and hold")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Long-term/ }));
+    expect(scroll).toHaveBeenCalled();
+  });
 });
