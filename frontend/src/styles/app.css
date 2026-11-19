@@ -1082,7 +1082,7 @@ circle.perf-line.folio { fill: var(--accent); }
 .tr-item:hover { background: var(--raised); }
 .tr-item.sel { background: var(--raised); border-color: var(--accent); }
 .tr-sub { display: block; font-size: 13px; }
-.tr-details { display: flex; flex-direction: column; gap: 12px; min-width: 0; position: sticky; top: 8px; }
+.tr-details { display: flex; flex-direction: column; gap: 12px; min-width: 0; position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; }
 .tr-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px 16px; padding: 14px 16px; }
 .tr-facts b { font: 600 15px var(--font-display); }
 .tr-reason { grid-column: 1 / -1; margin: 0; font-size: 14px; }
@@ -1092,7 +1092,7 @@ circle.perf-line.folio { fill: var(--accent); }
 .chart-bar .chip-button { min-height: 28px; padding: 0 10px; font-size: 13px; }
 .chart-box { border-radius: 12px; overflow: hidden; min-height: 0; }
 .chart-msg { margin: 8px 0; }
-@media (max-width: 1100px) { .tr-split { grid-template-columns: 1fr; } .tr-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tr-details { position: static; } }
+@media (max-width: 1100px) { .tr-split { grid-template-columns: 1fr; } .tr-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tr-details { position: static; max-height: none; overflow: visible; } }
 
 /* Strategy tab */
 .st-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin: 12px 0 8px; }
@@ -1128,7 +1128,7 @@ circle.perf-line.folio { fill: var(--accent); }
 .tr-search { width: min(340px, 100%); }
 .tr-bar { padding: 8px 14px; gap: 18px; }
 .tr-bar .chip-button { min-height: 30px; padding: 0 12px; font-size: 13px; }
-.tr-list { max-height: 68vh; overflow-y: auto; }
+.tr-list > .tr-chips { margin-bottom: 14px; }
 
 .shares-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
 .shares-row input { width: 96px; min-height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--raised); color: var(--text); font: inherit; text-align: right; }
