@@ -721,6 +721,39 @@ async def autopilot_set_rule(request: Request, body: RuleBody) -> Any:
     return to_json({"change": change, **_container(request).autopilot_rules.view()})
 
 
+@router.get("/autopilot/strategies")
+async def autopilot_strategies(request: Request) -> Any:
+    """Each approach with its record so far, and which one runs on which day."""
+    from mytrader.engine.autopilot_strategy import describe
+
+    c = _container(request)
+    today = c.clock().astimezone(NY).date()
+    return to_json(describe(c.strategies, c.autopilot.book.view({})["closed"], c.autopilot.days(limit=500), today))
+
+
+class ScheduleBody(BaseModel):
+    when: str = Field(max_length=12)  # default, mon to fri, or a date
+    strategy: str | None = Field(None, max_length=20)  # left out to clear it
+
+
+@router.post("/autopilot/schedule")
+async def autopilot_schedule(request: Request, body: ScheduleBody) -> Any:
+    from mytrader.engine.autopilot_strategy import describe
+
+    c = _container(request)
+    try:
+        if body.strategy is None:
+            if body.when.lower() == "default":
+                raise ValueError("The default can be changed but not cleared.")
+            c.strategies.clear(body.when)
+        else:
+            c.strategies.set(body.when, body.strategy)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    today = c.clock().astimezone(NY).date()
+    return to_json(describe(c.strategies, c.autopilot.book.view({})["closed"], c.autopilot.days(limit=500), today))
+
+
 @router.get("/longterm")
 async def longterm(request: Request) -> Any:
     """Top five long-term quality companies and ETFs by a fixed, visible screen. First call takes ~15 s."""

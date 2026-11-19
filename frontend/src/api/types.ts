@@ -484,7 +484,7 @@ export interface AutopilotDay {
   status: "planned" | "executed" | "skipped" | "failed";
   summary: string;
   note: string;
-  plan: { summary?: string; trades?: { symbol: string; side: string; style: string; stop: string; target: string; reason: string }[]; closes?: { symbol: string; reason: string }[] };
+  plan: { summary?: string; strategy?: string; trades?: { symbol: string; side: string; style: string; stop: string; target: string; reason: string }[]; closes?: { symbol: string; reason: string }[] };
   results: AutopilotResult[];
   created_at: string;
   executed_at: string | null;
@@ -555,4 +555,19 @@ export interface CalendarView {
   macro: CalendarItem[];
   earnings: CalendarItem[];
   ipos: CalendarItem[];
+}
+
+export interface StrategyStats {
+  trades: number;
+  win_rate: string | null;
+  net: string;
+  profit_factor: string | null;
+  max_drawdown: string;
+  expectancy_r: string | null;
+  curve: string[];
+}
+export interface StrategyCard { id: string; name: string; note: string; active_today: boolean; stats: StrategyStats }
+export interface StrategiesView {
+  strategies: StrategyCard[];
+  schedule: { default: string; weekdays: (string | null)[]; days: { day: string; strategy: string }[]; today: string };
 }

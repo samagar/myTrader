@@ -1157,3 +1157,17 @@ circle.perf-line.folio { fill: var(--accent); }
 
 .tr-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .tr-right .lbl { font-size: 12px; }
+
+/* Strategy: cards, schedule, performance */
+.st-card { text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 8px; color: var(--text); font: inherit; }
+.st-card .st-stats { display: flex; gap: 20px; margin: 0; }
+.st-card .st-stats b { font: 700 18px var(--font-display); display: block; }
+.st-curve { width: 100%; height: 44px; }
+.st-curve.empty { display: flex; align-items: center; }
+.st-week { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+.st-day { display: flex; flex-direction: column; gap: 4px; }
+.st-day select, .st-oneday select, .st-oneday input { min-height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--raised); color: var(--text); font: inherit; font-size: 14px; }
+.st-oneday { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.st-days { margin: 0 0 8px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.st-perf { margin: 16px 0; }
+@media (max-width: 1000px) { .st-week { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

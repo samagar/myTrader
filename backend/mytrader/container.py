@@ -58,6 +58,7 @@ from mytrader.engine.autopilot import Autopilot
 from mytrader.providers.base import ProviderError
 from mytrader.portfolio.equity_log import EquityLog
 from mytrader.providers.history import MarketHistory
+from mytrader.engine.autopilot_strategy import StrategyBook
 from mytrader.engine.autopilot_rules import RuleBook
 from mytrader.engine.longterm import LongTermScreen
 from mytrader.engine.postmortem import PostMortem
@@ -164,12 +165,13 @@ class Container:
         self.morning = morning(self) if morning else None
         self.harvest_cache: dict | None = None  # the last tax-loss harvesting result and when it was worked out
         self.autopilot_rules = RuleBook(engine, clock)
+        self.strategies = StrategyBook(engine, clock)
         self.autopilot = Autopilot(
-            engine, PaperBook(engine, clock, lambda: self.autopilot_rules.values()["risk_pct"], account=AutoAccount, trade=AutoTrade), client, self.ledger,
+            engine, PaperBook(engine, clock, lambda: self.autopilot._r()["risk_pct"], account=AutoAccount, trade=AutoTrade), client, self.ledger,
             ideas=lambda: self.morning.view() if self.morning else {}, prices=self._autopilot_prices,
             bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
             market=self._autopilot_market, clock=clock, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
-            prior_closes=self._prior_closes, rules=self.autopilot_rules.values,
+            prior_closes=self._prior_closes, rules=self.autopilot_rules.values, strategy=self.strategies.for_day,
         )
         self.longterm = LongTermScreen()
         self.postmortem = PostMortem(
