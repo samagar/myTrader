@@ -42,8 +42,8 @@ export function PracticeButton({ symbol, side, style, stop, target, source, setu
       setMessage({
         ok: true,
         text: row
-          ? `Filled ${row.qty} shares at $${Number(row.entry).toFixed(2)}, risking $${Number(row.risk_usd).toFixed(0)}. Follow it under Trades booked.`
-          : "Filled. Follow it under Trades booked.",
+          ? `Filled ${row.qty} shares at $${Number(row.entry).toFixed(2)}, risking $${Number(row.risk_usd).toFixed(0)}. Follow it under Trades.`
+          : "Filled. Follow it under Trades.",
       });
     } catch (e) {
       setMessage({ ok: false, text: e instanceof ApiError ? e.messages.join(" ") : "Couldn't place the practice trade. Try again." });
