@@ -1154,3 +1154,6 @@ circle.perf-line.folio { fill: var(--accent); }
 .sd-about { font-size: 14px; }
 .sd-about p { margin: 4px 0; }
 @media (max-width: 800px) { .sd-grid { grid-template-columns: 1fr; } }
+
+.tr-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.tr-right .lbl { font-size: 12px; }

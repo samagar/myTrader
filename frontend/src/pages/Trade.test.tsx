@@ -163,6 +163,48 @@ describe("Manual practice and suggestions", () => {
   });
 });
 
+const group = (equity: string, count: number) => ({ count, equity, day_change: "10", day_pct: "0.1", realized: "0", unrealized: "10" });
+const acctView = {
+  month: "2026-11-01", accounts: [{ id: "••4821", kind: "regular", equity: "50000", day_change: "10", day_pct: "0.1", realized: "0", unrealized: "10" }],
+  all: group("50000", 1), day: group("0", 0), regular: group("50000", 1), calendar: [], month_gain: null, month_gain_pct: null,
+};
+
+describe("Real accounts panes", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", stubFetch({
+      "/api/morning": morning, "/api/paper": paper, "/api/autopilot": autopilot, "/api/longterm": { as_of: "x", stocks: [], etfs: [], screened: 0, note: "" },
+      "/api/markets": [], "/api/watchlist": [], "/api/accounts": acctView, "/api/symbol/NVDA": symbolView, "/api/chart/NVDA": { symbol: "NVDA", span: "1D", candles: [] },
+    }).fn);
+  });
+
+  test("Holdings, Performance, Calendar and Tax-loss sit side by side, and the tiles come from your accounts", async () => {
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
+    const panes = screen.getByRole("group", { name: "List" });
+    expect(within(panes).getAllByRole("button").map((b) => b.textContent)).toEqual(["Holdings", "Performance", "Calendar", "Tax-loss"]);
+    expect(await screen.findByText("1 account")).toBeInTheDocument();
+    expect(screen.getByText("Buying power")).toBeInTheDocument();
+  });
+
+  test("the account filter narrows the holdings to day-trading or regular accounts", async () => {
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
+    const list = await screen.findByRole("region", { name: "Holdings" });
+    await within(list).findByText("NVDA");
+    fireEvent.click(screen.getByRole("button", { name: "Day trading" }));
+    expect(await within(screen.getByRole("region", { name: "Holdings" })).findByText("No holdings match these filters.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Regular" }));
+    expect(await within(screen.getByRole("region", { name: "Holdings" })).findByText("NVDA")).toBeInTheDocument();
+  });
+
+  test("a holding's facts include the account it sits in", async () => {
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
+    const facts = await screen.findByRole("region", { name: "Facts" });
+    expect(facts).toHaveTextContent("••4821");
+  });
+});
+
 describe("Real accounts", () => {
   test("shows your holdings read only, with a note that nothing places a real order", async () => {
     render(<Trade live={live()} />);

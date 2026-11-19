@@ -4,7 +4,7 @@ import type { HarvestView } from "../api/types";
 import { formatMoney, formatPct } from "../lib/format";
 
 /** Tax-loss harvesting. The server keeps the last result for half an hour, so opening is instant; Refresh works it out again. */
-export function HarvestPanel({ onClose, onOpen }: { onClose: () => void; onOpen: (symbol: string) => void }) {
+export function HarvestPanel({ onClose, onOpen, inline = false }: { onClose: () => void; onOpen: (symbol: string) => void; inline?: boolean }) {
   const [view, setView] = useState<HarvestView | "failed" | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const load = (refresh: boolean) => {
@@ -17,9 +17,8 @@ export function HarvestPanel({ onClose, onOpen }: { onClose: () => void; onOpen:
   useEffect(() => { load(false); }, []);
   const v = view && view !== "failed" ? view : null;
   const updated = v ? new Date(v.as_of).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : null;
-  return (
-    <div className="modal-back" role="presentation" onClick={onClose}>
-      <section className="modal" role="dialog" aria-modal="true" aria-label="Tax-loss harvesting" onClick={(e) => e.stopPropagation()}>
+  const panel = (
+      <section className={inline ? "card" : "modal"} aria-label="Tax-loss harvesting" {...(inline ? {} : { role: "dialog", "aria-modal": true, onClick: (e: React.MouseEvent) => e.stopPropagation() })}>
         <div className="row top">
           <div>
             <h2 className="signal-title">Tax-loss harvesting</h2>
@@ -28,7 +27,7 @@ export function HarvestPanel({ onClose, onOpen }: { onClose: () => void; onOpen:
           <div className="row-gap">
             {updated && <span className="lbl">Updated {updated}</span>}
             <button type="button" className="icon-btn" disabled={refreshing} onClick={() => load(true)}>{refreshing ? "Refreshing…" : "Refresh"}</button>
-            <button type="button" className="icon-btn" onClick={onClose}>Close</button>
+            {!inline && <button type="button" className="icon-btn" onClick={onClose}>Close</button>}
           </div>
         </div>
         {view === null && <p className="lbl">Checking your holdings…</p>}
@@ -62,6 +61,6 @@ export function HarvestPanel({ onClose, onOpen }: { onClose: () => void; onOpen:
           </div>
         )}
       </section>
-    </div>
   );
+  return inline ? panel : <div className="modal-back" role="presentation" onClick={onClose}>{panel}</div>;
 }

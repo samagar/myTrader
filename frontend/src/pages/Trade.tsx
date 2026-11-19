@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { sendJson, usePoll } from "../api/client";
-import type { AutopilotView, LiveState, LongTermPick, LongTermView, MorningEntry, MorningView, PaperRow, PaperView } from "../api/types";
+import type { AccountGroup, AccountsView, AutopilotView, LiveState, LongTermPick, LongTermView, MorningEntry, MorningView, PaperRow, PaperView } from "../api/types";
 import { buildIdeas, useLiveTags, type OpeningRange } from "../components/Contenders";
+import { DayCalendar } from "../components/DayCalendar";
+import { HarvestPanel } from "../components/HarvestPanel";
+import { PerformanceChart } from "../components/PerformanceChart";
 import { timeText } from "../components/LongTermPicks";
 import { MarketPulse } from "../components/MarketPulse";
 import { PracticeButton } from "../components/PracticeButton";
@@ -12,7 +15,8 @@ import { formatMoney, formatPct, isNegative } from "../lib/format";
 import { dayHeading, daysAgo, etDay, etTime } from "../lib/when";
 
 type Mode = "auto" | "manual" | "real";
-type Pane = "trades" | "ideas" | "watch";
+type Pane = "trades" | "ideas" | "watch" | "perf" | "calendar" | "harvest";
+type Kind2 = "all" | "regular" | "day";
 type Kind = "All" | "Day" | "Swing";
 type Span = "Today" | "5 days" | "30 days";
 type Side = "Both" | "Long" | "Short";
@@ -70,15 +74,18 @@ function PaperTiles({ a, auto }: { a: PaperView; auto: boolean }) {
   );
 }
 
-function RealTiles({ live }: { live: LiveState }) {
+function RealTiles({ live, group, whole, holdings }: { live: LiveState; group: AccountGroup | null; whole: boolean; holdings: number }) {
   const p = live.portfolio;
+  const equity = group?.equity ?? p?.equity ?? null;
+  const day = group?.day_change ?? p?.day_pnl ?? null;
+  const dayPct = group?.day_pct ?? p?.day_pnl_pct ?? null;
   return (
     <div className="tr-tiles">
-      <Tile label="Account value">{p?.equity ? formatMoney(p.equity, { cents: true }) : "—"}</Tile>
-      <Tile label="Today"><Money v={p?.day_pnl ?? null} /></Tile>
-      <Tile label="Realized today"><Money v={p?.realized_today ?? null} /></Tile>
-      <Tile label="Buying power">{p?.buying_power ? formatMoney(p.buying_power, { cents: true }) : "—"}</Tile>
-      <Tile label="Holdings" sub="Read only">{p?.positions.length ?? "—"}</Tile>
+      <Tile label="Account value" sub={group ? `${group.count} ${group.count === 1 ? "account" : "accounts"}` : undefined}>{equity ? formatMoney(equity, { cents: true }) : "—"}</Tile>
+      <Tile label="Today" sub={dayPct ? formatPct(dayPct, { signed: true }) : undefined}><Money v={day} /></Tile>
+      <Tile label="Realized today" sub="Closed today"><Money v={group?.realized ?? p?.realized_today ?? null} /></Tile>
+      <Tile label="Open P&L" sub="Unrealized"><Money v={group?.unrealized ?? p?.open_day_pnl ?? null} /></Tile>
+      {whole ? <Tile label="Buying power">{p?.buying_power ? formatMoney(p.buying_power, { cents: true }) : "—"}</Tile> : <Tile label="Holdings" sub="Read only">{holdings}</Tile>}
     </div>
   );
 }
@@ -127,6 +134,7 @@ export function Trade({ live }: { live: LiveState }) {
   const [side, setSide] = useState<Side>("Both");
   const [top, setTop] = useState(true);
   const [symbol, setSymbol] = useState<string | null>(null);
+  const [kindPill, setKindPill] = useState<Kind2>("all");
   const [pinned, setPinned] = useState(false); // a ticker you searched for stays open when the lists change
   const [nonce, setNonce] = useState(0);
   const longRef = useRef<HTMLHeadingElement>(null);
@@ -137,6 +145,8 @@ export function Trade({ live }: { live: LiveState }) {
   const morning = usePoll<MorningView>(`/api/morning?n=${nonce}`, 5_000);
   const longterm = usePoll<LongTermView>("/api/longterm", 3_600_000);
   const watched = usePoll<string[]>(`/api/watchlist?n=${nonce}`, 30_000);
+  const accounts = usePoll<AccountsView>("/api/accounts", 20_000);
+  const kindOf = useMemo(() => new Map((accounts?.accounts ?? []).map((a) => [a.id, a.kind])), [accounts]);
 
   const account = mode === "auto" ? autopilot?.account ?? null : mode === "manual" ? paper : null;
   const reasons = useMemo(() => {
@@ -147,6 +157,8 @@ export function Trade({ live }: { live: LiveState }) {
 
   const kindFits = (style: string) => kind === "All" || (kind === "Day" && style === "day") || (kind === "Swing" && style === "swing");
   const sideFits = (isLong: boolean) => side === "Both" || (side === "Long") === isLong;
+  const positions = (live.portfolio?.positions ?? []).filter((p) =>
+    (kindPill === "all" || p.accounts.some((a) => kindOf.get(a) === kindPill)) && sideFits(!isNegative(p.qty)));
   const fits = (r: PaperRow) => kindFits(r.style) && sideFits(r.side === "long");
   const open = (account?.open ?? []).filter(fits);
   const closed = groupClosed((account?.closed ?? []).filter(fits), span);
@@ -163,7 +175,7 @@ export function Trade({ live }: { live: LiveState }) {
     return names.map((s) => ({ symbol: s, entry: entries.get(s) ?? null }));
   }, [watched, morning, entries]);
 
-  const visible = mode === "real" ? (live.portfolio?.positions ?? []).map((p) => p.symbol)
+  const visible = mode === "real" ? (pane === "trades" ? positions.map((p) => p.symbol) : [])
     : pane === "trades" ? [...open.map((r) => r.symbol), ...closed.flatMap(([, rows]) => rows.map((r) => r.symbol))]
     : pane === "watch" ? watchList.map((w) => w.symbol)
     : [...shown.map((i) => i.symbol), ...picks.slice(0, 4).map((p) => p.symbol)];
@@ -179,6 +191,7 @@ export function Trade({ live }: { live: LiveState }) {
   const entry = symbol ? entries.get(symbol) ?? null : null;
   const long = symbol ? picks.find((p) => p.symbol === symbol) ?? null : null;
   const holding = symbol && mode === "real" ? (live.portfolio?.positions ?? []).find((p) => p.symbol === symbol) ?? null : null;
+  const group = accounts ? accounts[kindPill === "all" ? "all" : kindPill] : null;
 
   const closeNow = async (id: number) => {
     await sendJson("POST", `/api/paper/${id}/close`);
@@ -203,7 +216,7 @@ export function Trade({ live }: { live: LiveState }) {
     }
     if (holding) {
       return { facts: [["Shares", Number(holding.qty)], ["Price", holding.price ? dollars(holding.price) : "—"], ["Value", holding.market_value ? formatMoney(holding.market_value, { cents: true }) : "—"],
-        ["Today", <Money v={holding.day_pnl} />], ["Total", <Money v={holding.total_pnl} />]] };
+        ["Today", <Money v={holding.day_pnl} />], ["Total", <Money v={holding.total_pnl} />], ["Accounts", holding.accounts.join(", ")]] };
     }
     if (long && !entry?.plan) {
       const p = long.plan;
@@ -243,10 +256,13 @@ export function Trade({ live }: { live: LiveState }) {
   const tradeList = mode === "real" ? (
     <section className="card tr-list" aria-label="Holdings">
       <h3 className="tr-day">Holdings now</h3>
-      {(live.portfolio?.positions ?? []).length === 0 && <p className="lbl">No holdings.</p>}
+      {positions.length === 0 && <p className="lbl">{(live.portfolio?.positions ?? []).length === 0 ? "No holdings yet. If Robinhood needs reconnecting, the banner above says how." : "No holdings match these filters."}</p>}
       <ul className="plain">
-        {(live.portfolio?.positions ?? []).map((p) => (
-          <Row key={p.symbol} symbol={p.symbol} selected={symbol === p.symbol} onPick={() => pick(p.symbol)} sub={`${Number(p.qty)} shares`} right={<Money v={p.total_pnl} />} />
+        {positions.map((p) => (
+          <Row key={p.symbol} symbol={p.symbol} selected={symbol === p.symbol} onPick={() => pick(p.symbol)}
+            left={isNegative(p.qty) ? <span className="side short">Short</span> : undefined}
+            sub={`${Number(p.qty)} shares${p.market_value ? ` · ${formatMoney(p.market_value, { cents: false })}` : ""}`}
+            right={<span className="tr-right"><Money v={p.total_pnl} /><span className="lbl">Today <Money v={p.day_pnl} /></span></span>} />
         ))}
       </ul>
     </section>
@@ -307,38 +323,55 @@ export function Trade({ live }: { live: LiveState }) {
     </section>
   );
 
-  const PANES: { id: Pane; label: string }[] = [{ id: "trades", label: "Trades" }, { id: "ideas", label: "Suggestions" }, { id: "watch", label: "Watchlist" }];
+  const PANES: { id: Pane; label: string }[] = mode === "real"
+    ? [{ id: "trades", label: "Holdings" }, { id: "perf", label: "Performance" }, { id: "calendar", label: "Calendar" }, { id: "harvest", label: "Tax-loss" }]
+    : [{ id: "trades", label: "Trades" }, { id: "ideas", label: "Suggestions" }, { id: "watch", label: "Watchlist" }];
+  const realPane = pane === "perf" ? <PerformanceChart />
+    : pane === "calendar" ? <DayCalendar view={accounts} title="Realized gains by day" />
+    : pane === "harvest" ? <HarvestPanel inline onClose={() => {}} onOpen={(s) => { setPane("trades"); setSymbol(s); setPinned(true); }} />
+    : tradeList;
 
   return (
     <main className="page" id="main">
       <div className="tr-top">
         <div className="tr-left">
           <div className="seg" role="group" aria-label="Mode">
-            {MODES.map((m) => <button key={m.id} type="button" className="seg-btn" aria-pressed={mode === m.id} onClick={() => { setMode(m.id); setPinned(false); if (m.id === "auto" || m.id === "real") setPane("trades"); }}>{m.label}</button>)}
+            {MODES.map((m) => <button key={m.id} type="button" className="seg-btn" aria-pressed={mode === m.id} onClick={() => { setMode(m.id); setPinned(false); setPane("trades"); }}>{m.label}</button>)}
           </div>
           <MarketPulse />
         </div>
         <div className="tr-search"><TickerSearch onOpen={(s) => { setSymbol(s); setPinned(true); }} /></div>
       </div>
-      {mode === "real" && <p className="lbl tr-note">Your Robinhood account, read only. Nothing here places a real order.</p>}
+      {mode === "real" && <p className="lbl tr-note">Your Robinhood accounts, read only. Live trading isn't built, so nothing here places a real order.</p>}
       {mode === "auto" && autopilot?.unavailable && <p className="note down" role="alert">{autopilot.unavailable}</p>}
 
       <div className="card tr-bar">
-        <Chips label="Type" options={["All", "Day", "Swing"] as const} value={kind} onPick={setKind} />
-        <Chips label="Timeline" options={["Today", "5 days", "30 days"] as const} value={span} onPick={setSpan} />
+        {mode === "real" ? (
+          <div className="tr-field">
+            <span className="lbl tr-cap">Accounts</span>
+            <div className="tr-chips" role="group" aria-label="Accounts">
+              {([["all", "All"], ["day", "Day trading"], ["regular", "Regular"]] as [Kind2, string][]).map(([id, label]) => (
+                <button key={id} type="button" className="chip-button" aria-pressed={kindPill === id} onClick={() => setKindPill(id)}>{label}</button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <>
+            <Chips label="Type" options={["All", "Day", "Swing"] as const} value={kind} onPick={setKind} />
+            <Chips label="Timeline" options={["Today", "5 days", "30 days"] as const} value={span} onPick={setSpan} />
+          </>
+        )}
         <Chips label="Side" options={["Both", "Long", "Short"] as const} value={side} onPick={setSide} />
       </div>
 
-      {mode === "real" ? <RealTiles live={live} /> : account ? <PaperTiles a={account} auto={mode === "auto"} /> : <p className="lbl">Loading…</p>}
+      {mode === "real" ? <RealTiles live={live} group={group} whole={kindPill === "all"} holdings={positions.length} /> : account ? <PaperTiles a={account} auto={mode === "auto"} /> : <p className="lbl">Loading…</p>}
 
       <div className="tr-split">
         <div>
-          {mode !== "real" && (
-            <div className="seg tr-pane" role="group" aria-label="List">
-              {PANES.map((p) => <button key={p.id} type="button" className="seg-btn" aria-pressed={pane === p.id} onClick={() => { setPane(p.id); setPinned(false); }}>{p.label}</button>)}
-            </div>
-          )}
-          {mode === "real" ? tradeList : pane === "trades" ? tradeList : pane === "ideas" ? suggestions : watchPane}
+          <div className="seg tr-pane" role="group" aria-label="List">
+            {PANES.map((p) => <button key={p.id} type="button" className="seg-btn" aria-pressed={pane === p.id} onClick={() => { setPane(p.id); setPinned(false); }}>{p.label}</button>)}
+          </div>
+          {mode === "real" ? realPane : pane === "trades" ? tradeList : pane === "ideas" ? suggestions : watchPane}
         </div>
         <div className="tr-details">
           {!symbol && <p className="card lbl">Pick a trade or idea to see its chart and details here.</p>}
