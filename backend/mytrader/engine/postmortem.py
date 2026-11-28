@@ -11,12 +11,14 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, time as dtime, timedelta
+from datetime import datetime, time as dtime, timedelta, timezone
 from decimal import Decimal
 
 import anthropic
+from sqlalchemy import DateTime, Engine, Integer, String, Text, select
+from sqlalchemy.orm import Mapped, mapped_column
 
-
+from mytrader.db import Base, session_scope
 from mytrader.models import Bar
 from mytrader.portfolio.calendar import NY, xnys
 
@@ -286,6 +288,16 @@ def clean_advice(raw: dict) -> dict:
     return {"went_wrong": bullets("went_wrong"), "why": bullets("why"), "learnings": bullets("learnings"), "suggestions": out}
 
 
+class ReviewRow(Base):
+    """The last review run on a day, kept so opening the post-mortem again does not ask Sonnet again."""
+    __tablename__ = "postmortem_review"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    n_trades: Mapped[int] = mapped_column(Integer)
+    payload: Mapped[str] = mapped_column(Text)
+
+
 # --- the service -------------------------------------------------------------------------------
 
 class PostMortem:
@@ -303,7 +315,14 @@ class PostMortem:
         ledger=None,
         learn: Callable[[str, str | None, str], object] | None = None,
         rules=None,
+        *,
+        engine: Engine | None = None,
+        feedback: Callable[[str, dict], object] | None = None,
     ) -> None:
+        self._engine, self._feedback = engine, feedback
+        if engine is not None:
+            Base.metadata.create_all(engine, tables=[ReviewRow.__table__])
+        self._kept: dict[str, dict] = {}  # used when there is no database
         self._rules = rules
         self._books, self._minute, self._daily, self._context, self._clock = books, minute, daily, context, clock
         self._client, self._ledger, self._learn = client, ledger, learn
@@ -312,7 +331,9 @@ class PostMortem:
 
     async def reviews(self) -> list[dict]:
         now = self._clock()
-        rows = [{**t, "book": name} for name, closed in self._books.items() for t in closed() if t["closed_at"] is not None]
+        # a trade you sold yourself is your override, not the strategy's result, so it is not judged
+        rows = [{**t, "book": name} for name, closed in self._books.items() for t in closed()
+                if t["closed_at"] is not None and t.get("state") != "override"]
         if not rows:
             return []
         try:
@@ -355,11 +376,50 @@ class PostMortem:
             return "The AI budget is used up for this month."
         return None
 
-    async def run(self) -> dict:
-        """Replay the closed trades, test the rules and ask Sonnet what to change. Nothing is saved yet."""
+    # --- the kept review: one per day, not asked for again --------------------------------------
+
+    def _store(self, day: str, ran_at: datetime, n: int, payload: dict) -> None:
+        text = json.dumps(payload, default=str)
+        if self._engine is None:
+            self._kept[day] = {"ran_at": ran_at, "n": n, "payload": json.loads(text)}
+            return
+        with session_scope(self._engine) as s:
+            row = s.get(ReviewRow, day)
+            if row is None:
+                s.add(ReviewRow(day=day, ran_at=ran_at, n_trades=n, payload=text))
+            else:
+                row.ran_at, row.n_trades, row.payload = ran_at, n, text
+
+    def kept(self, day: str | None = None) -> dict | None:
+        """The review kept for `day` (else the latest one), or None."""
+        if self._engine is None:
+            rows = self._kept
+            key = day if day in rows else (max(rows) if rows and day is None else None)
+            if key is None:
+                return None
+            r = rows[key]
+            return {**r["payload"], "day": key, "ran_at": r["ran_at"], "n_trades": r["n"], "cached": True, "saved": False}
+        with session_scope(self._engine) as s:
+            row = s.get(ReviewRow, day) if day else s.scalars(select(ReviewRow).order_by(ReviewRow.day.desc())).first()
+            if row is None:
+                return None
+            ran = row.ran_at if row.ran_at.tzinfo else row.ran_at.replace(tzinfo=timezone.utc)
+            return {**json.loads(row.payload), "day": row.day, "ran_at": ran, "n_trades": row.n_trades, "cached": True, "saved": False}
+
+    def today_key(self) -> str:
+        return self._clock().astimezone(NY).date().isoformat()
+
+    async def run(self, force: bool = False) -> dict:
+        """Replay the closed trades, test the rules and ask Sonnet what to change. A review already run today
+        for the same closed trades is returned as it was, unless `force` is set. Nothing is saved to Learn;
+        the findings go to the strategy that ran today."""
         report = await self.report()
         if not report["trades"]:
             raise ValueError("There are no closed trades to review yet.")
+        today = self.today_key()
+        have = self.kept(today)
+        if have is not None and not force and have["n_trades"] == len(report["trades"]):
+            return have
         facts = {
             "today": self._clock().astimezone(NY).strftime("%A %Y-%m-%d"),
             "adjustable_rules": self._rules.for_prompt() if self._rules else "",
@@ -385,9 +445,16 @@ class PostMortem:
         if block is None:
             raise RuntimeError("Sonnet did not return a review. Try again.")
         advice = clean_advice(block.input)
-        day = self._clock().astimezone(NY).date().isoformat()
-        self.last = {"ran_at": self._clock(), "day": day, "advice": advice, "saved": False, "facts": facts}
-        return {**report, "advice": advice, "saved": False, "day": day}
+        day = today
+        ran_at = self._clock()
+        self.last = {"ran_at": ran_at, "day": day, "advice": advice, "saved": False, "facts": facts}
+        self._store(day, ran_at, len(report["trades"]), {"summary": report["summary"], "advice": advice})
+        if self._feedback is not None:
+            try:
+                self._feedback(day, advice)
+            except Exception:  # noqa: BLE001 - the review is shown even when filing it fails
+                log.exception("Could not file the post-mortem under its strategy")
+        return {**report, "advice": advice, "saved": False, "day": day, "ran_at": ran_at, "cached": False}
 
     def save(self) -> int:
         """Write the latest review to the Learn tab: the findings, then each suggested change. Returns notes saved."""

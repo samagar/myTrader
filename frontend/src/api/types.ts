@@ -210,15 +210,15 @@ export interface EquityPoint {
 }
 
 export interface SettingsView {
-  goals: { daily_pct: string; weekly_pct: string; monthly_pct: string };
-  risk: { daily_loss_limit_pct: string; pdt_warn_equity: string };
+  goals: { daily_pct: string; weekly_pct: string; monthly_pct: string; daily_usd: string | null };
+  risk: { daily_loss_limit_pct: string; daily_loss_limit_usd: string | null; pdt_warn_equity: string };
   alerts: {
     max_per_hour: number;
     cooldown_minutes: number;
     quiet_start: string | null;
     quiet_end: string | null;
   };
-  signals: { paper_mode: boolean; risk_per_trade_pct?: string };
+  signals: { paper_mode: boolean; risk_per_trade_pct: string; max_trades_per_day: number };
   ai: { monthly_budget_usd: string; warn_pct: number; pause_pct: number };
 }
 
@@ -362,7 +362,7 @@ export interface PaperRow {
   symbol: string;
   side: "long" | "short";
   style: "day" | "swing";
-  source: "morning" | "trade_now" | "search";
+  source: "morning" | "trade_now" | "search" | "strategy";
   setup: string | null;
   qty: number;
   entry: string;
@@ -370,7 +370,7 @@ export interface PaperRow {
   target: string;
   risk_usd: string;
   opened_at: string;
-  state: "open" | "target" | "stop" | "timeout" | "manual";
+  state: "open" | "target" | "stop" | "timeout" | "manual" | "override"; // override: sold by you
   exit_price: string | null;
   closed_at: string | null;
   pnl: string | null;
@@ -509,6 +509,8 @@ export interface PostMortemView {
   advice: { went_wrong: string[]; why: string[]; learnings: string[]; suggestions: PostMortemSuggestion[] };
   saved: boolean;
   day: string;
+  ran_at?: string;
+  cached?: boolean;
 }
 
 export interface RuleRow { key: string; label: string; kind: "bool" | "number"; value: string; default: string; changed: boolean }
@@ -566,8 +568,47 @@ export interface StrategyStats {
   expectancy_r: string | null;
   curve: string[];
 }
-export interface StrategyCard { id: string; name: string; note: string; active_today: boolean; stats: StrategyStats }
+export interface StrategyCard {
+  id: string; name: string; note: string; active_today: boolean; stats: StrategyStats;
+  custom: boolean; review: string | null; styles: string[];
+  limits: { risk_factor: string | null; max_new_trades: number | null; max_position_pct: number | null };
+}
+export interface StrategyReview { verdict: "ok" | "adjust" | "unclear"; summary: string; concerns: string[]; suggestions: string[]; text: string }
 export interface StrategiesView {
   strategies: StrategyCard[];
   schedule: { default: string; weekdays: (string | null)[]; days: { day: string; strategy: string }[]; today: string };
+}
+
+export interface RealTrade {
+  id: string;
+  account: string; // masked
+  symbol: string;
+  side: "long" | "short";
+  qty: string;
+  entry: Money;
+  exit: Money;
+  pnl: Money;
+  pnl_pct: Percent | null;
+  closed_at: string;
+}
+export interface RealTradesView { trades: RealTrade[]; error: string | null; available: boolean }
+
+export interface FeedbackItem {
+  id: string; // f:12 belongs to a strategy, n:7 is a general note
+  created_at: string;
+  day: string;
+  strategy: string | null;
+  kind: "went_wrong" | "why" | "learning" | "suggestion" | "lesson" | "note";
+  text: string;
+  source: string;
+  general: boolean;
+}
+export interface FeedbackView { strategy: string; items: FeedbackItem[] }
+
+export interface RunOrder { symbol: string; side: "long" | "short"; style: "day" | "swing"; reason: string; trade_id: number; qty: number; entry: string; stop: string; target: string; cost: string; risk: string }
+export interface RunSkipped { symbol: string; side: "long" | "short"; style: "day" | "swing"; reason: string; note: string }
+export interface StrategyRun {
+  id: number; strategy: string; strategy_name: string; ran_at: string; market_open: boolean; summary: string;
+  orders: RunOrder[]; skipped: RunSkipped[];
+  totals: { placed: number; skipped: number; cost: string; risk: string; cash_after: string };
 }

@@ -25,6 +25,18 @@ class Position:
 
 
 @dataclass(frozen=True)
+class ClosedTrade:
+    """One closing fill with the gain it realized, as Robinhood's trade history reports it."""
+    account_id: str
+    symbol: str
+    side: str  # "sell" closes a long, "buy" covers a short
+    qty: Decimal
+    price: Decimal
+    realized: Decimal
+    ts: datetime
+
+
+@dataclass(frozen=True)
 class Quote:
     symbol: str
     price: Decimal

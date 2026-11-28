@@ -1,6 +1,6 @@
 import type { PaperRow } from "../api/types";
 
-export const END_LABEL = { open: "Open", target: "Hit target", stop: "Stopped out", timeout: "Timed out", manual: "Closed by you" } as const;
+export const END_LABEL = { open: "Open", target: "Hit target", stop: "Stopped out", timeout: "Timed out", manual: "Closed early", override: "Sold by you" } as const;
 
 export interface Review { headline: string; learned: string; next: string[] }
 

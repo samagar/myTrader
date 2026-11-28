@@ -12,37 +12,37 @@ function group(rows: PaperRow[], key: (r: PaperRow) => string): Group[] {
   })).sort((a, b) => b.avgR - a.avgR);
 }
 
-const SOURCE = { morning: "Morning idea", trade_now: "Trade now signal", search: "Searched ticker" } as const;
-
-/** Learns from the practice trades that closed: which kinds of trade paid, which did not, and a
- *  plain note on what to change. It needs a few results before it says anything firm. */
+/** Which kinds of practice trade have paid (R is profit as a multiple of what you risked), with one line on
+ *  what to lean on and what to drop once a few results are in. */
 export function TradeLessons() {
   const view = usePoll<PaperView>("/api/paper", 60_000);
-  const closed = view?.closed ?? [];
-  const groups = [
-    ...group(closed, (r) => `${r.style === "swing" ? "Swing" : "Day"} ${r.side === "long" ? "longs" : "shorts"}`),
-    ...group(closed, (r) => SOURCE[r.source]),
-  ];
-  const worst = groups.filter((g) => g.trades >= 3).sort((a, b) => a.avgR - b.avgR)[0];
-  const best = groups.filter((g) => g.trades >= 3).sort((a, b) => b.avgR - a.avgR)[0];
+  // a trade you sold yourself is your override, not a result of the idea, so it is not scored here
+  const closed = (view?.closed ?? []).filter((r) => r.state !== "override");
+  const groups = group(closed, (r) => `${r.style === "swing" ? "Swing" : "Day"} ${r.side === "long" ? "longs" : "shorts"}`);
+  const firm = groups.filter((g) => g.trades >= 3);
+  const best = firm[0], worst = firm[firm.length - 1];
   return (
-    <section className="card stack tight" aria-label="What your trades teach">
-      <h2 className="h">What your trades teach</h2>
-      {closed.length === 0 && <p className="lbl">No closed practice trades yet. Each one that closes is scored in R (profit as a multiple of what you risked) and grouped here.</p>}
+    <section className="card stack tight" aria-label="Practice scorecard">
+      <h2 className="h">Practice scorecard</h2>
+      {closed.length === 0 && <p className="lbl">No closed practice trades yet. Each one that closes is scored here.</p>}
       {groups.length > 0 && (
-        <ul className="plain stack tight">
-          {groups.map((g) => (
-            <li key={g.name} className="log-row">
-              <b>{g.name}</b> <span className="lbl">· {g.trades} {g.trades === 1 ? "trade" : "trades"} · {Math.round((g.wins / g.trades) * 100)}% won · </span>
-              <b className={g.avgR < 0 ? "down" : "up"}>{g.avgR >= 0 ? "+" : "−"}{Math.abs(g.avgR).toFixed(2)}R</b>
-            </li>
-          ))}
-        </ul>
+        <div className="ap-scroll">
+          <table className="ap-table">
+            <thead><tr><th>Kind</th><th>Trades</th><th>Won</th><th>Avg R</th></tr></thead>
+            <tbody>
+              {groups.map((g) => (
+                <tr key={g.name}>
+                  <td><b>{g.name}</b></td><td className="num">{g.trades}</td><td className="num">{Math.round((g.wins / g.trades) * 100)}%</td>
+                  <td><b className={`num ${g.avgR < 0 ? "down" : "up"}`}>{g.avgR >= 0 ? "+" : "−"}{Math.abs(g.avgR).toFixed(2)}R</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
-      {best && worst && best.name !== worst.name && best.avgR > 0 && worst.avgR < 0 && (
-        <p className="callout">Rule idea: lean on <b>{best.name.toLowerCase()}</b> and stop taking <b>{worst.name.toLowerCase()}</b> until they improve. Re-check after 10 more trades; a few results can mislead.</p>
-      )}
-      {closed.length > 0 && closed.length < 10 && <p className="lbl note">Only {closed.length} closed so far. Treat this as a hint, not a rule.</p>}
+      {best && worst && best.name !== worst.name && best.avgR > 0 && worst.avgR < 0
+        ? <p className="callout">Lean on <b>{best.name.toLowerCase()}</b>, go easy on <b>{worst.name.toLowerCase()}</b>.</p>
+        : closed.length > 0 && <p className="lbl note">{closed.length < 10 ? `Only ${closed.length} closed so far, a hint not a rule.` : "No clear winner or loser yet."}</p>}
     </section>
   );
 }

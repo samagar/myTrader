@@ -112,6 +112,18 @@ class PaperBook:
             else:
                 acct.start_balance, acct.started_at = balance, self._clock()
 
+    def set_base(self, balance: Decimal) -> None:
+        """Change the account's base value without touching any trade. Cash and equity move by the difference."""
+        if not (Decimal("1000") <= balance <= Decimal("10000000")):
+            raise ValueError("Pick a balance between $1,000 and $10,000,000.")
+        with session_scope(self._engine) as s:
+            self._start(s)
+            s.get(self._A, 1).start_balance = balance
+
+    def base(self) -> Decimal:
+        with session_scope(self._engine) as s:
+            return self._start(s)
+
     def open_symbols(self) -> list[tuple[str, datetime]]:
         with session_scope(self._engine) as s:
             return [(t.symbol, t.opened_at) for t in s.scalars(select(self._T).where(self._T.state == "open"))]

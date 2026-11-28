@@ -119,13 +119,25 @@ def compute_goals(
     today: date,
     settings: Settings,
     today_complete: bool = True,
+    force_today: bool = False,
 ) -> GoalsView:
+    """`force_today` takes `today_pnl` as the latest session's result even when today is not a session
+    (used when the figures come from your Day accounts, which keep their last change over a weekend)."""
     goals, risk = settings.goals, settings.risk
-    live = _is_session(today)
+    session = _is_session(today)
+    live = session or force_today
     ref = _reference_day(today)
     results = {r.day: r for r in history}
 
     equity = equity_start if equity_start is not None and equity_start > 0 else None
+    # goals set in dollars are turned into the percent of the account they stand for
+    daily_pct = goals.daily_pct
+    limit_pct = risk.daily_loss_limit_pct
+    if equity is not None:
+        if goals.daily_usd is not None:
+            daily_pct = goals.daily_usd / equity * HUNDRED
+        if risk.daily_loss_limit_usd is not None:
+            limit_pct = risk.daily_loss_limit_usd / equity * HUNDRED
     if live:
         # today's number comes from the live figures; a stored row for today may be stale
         if today_pnl is not None and equity is not None:
@@ -147,11 +159,11 @@ def compute_goals(
     today_progress = GoalProgress(
         name="today",
         actual_pct=pct,
-        target_pct=goals.daily_pct,
+        target_pct=daily_pct,
         actual_usd=pnl,
-        target_usd=None if equity is None else equity * goals.daily_pct / HUNDRED,
-        progress=_ratio(pct, goals.daily_pct),
-        pace=None if pct is None else _pace(pct, goals.daily_pct, 1, 1),
+        target_usd=goals.daily_usd if goals.daily_usd is not None else (None if equity is None else equity * daily_pct / HUNDRED),
+        progress=_ratio(pct, daily_pct),
+        pace=None if pct is None else _pace(pct, daily_pct, 1, 1),
         trading_day=1,
         trading_days_total=1,
         missing_days=0 if known else 1,
@@ -161,17 +173,17 @@ def compute_goals(
     calendar = [
         results.get(s) or DayResult(s, None, None, False) for s in month_sessions if s <= ref
     ]
-    limit = risk.daily_loss_limit_pct
+    limit = limit_pct
     return GoalsView(
         today=today_progress,
         week=_period("week", goals.weekly_pct, equity, week_sessions, ref, results),
         month=_period("month", goals.monthly_pct, equity, month_sessions, ref, results),
         today_known=known,
-        alerts_allowed=known and live and shown.complete,
-        goal_hit=known and pct >= goals.daily_pct,
+        alerts_allowed=known and session and shown.complete,
+        goal_hit=known and pct >= daily_pct,
         loss_limit_hit=known and pct <= -limit,
         loss_limit_used_usd=None if pnl is None else max(Decimal(0), -pnl),
-        loss_limit_usd=None if equity is None else equity * limit / HUNDRED,
+        loss_limit_usd=risk.daily_loss_limit_usd if risk.daily_loss_limit_usd is not None else (None if equity is None else equity * limit / HUNDRED),
         pdt_warning=equity_start is not None and equity_start < risk.pdt_warn_equity,
         calendar=calendar,
     )

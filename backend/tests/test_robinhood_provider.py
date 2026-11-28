@@ -94,10 +94,36 @@ def by_key(positions):
     return {(p.account_id, p.symbol): p for p in positions}
 
 
-def test_allowed_tools_are_exactly_the_four_reads():
+def test_allowed_tools_are_exactly_the_five_reads():
     assert ALLOWED_TOOLS == frozenset(
-        {"get_accounts", "get_portfolio", "get_equity_positions", "get_realized_pnl"}
+        {"get_accounts", "get_portfolio", "get_equity_positions", "get_realized_pnl", "get_pnl_trade_history"}
     )
+
+
+async def test_closed_trades_read_from_history_across_pages():
+    def trade(sym, side, qty, price, gain, ts):
+        return {"symbol": sym, "side": side, "quantity": qty, "price": price, "realized_gain": gain, "timestamp": ts}
+
+    pages = {
+        (A, None): {"trades": [trade("AAA", "sell", "10", "12.00", "20.00", "2026-11-17T15:00:00Z")], "next_cursor": "p2"},
+        (A, "p2"): {"trades": [trade("BBB", "buy", "5", "9.00", "-5.00", "2026-11-18T15:00:00Z"), trade("OPT", "exercise", "1", "1", "1", "2026-11-18T16:00:00Z")]},
+        (B, None): {"trades": []},
+    }
+
+    class S(FakeSession):
+        async def call_tool(self, name, arguments=None):
+            args = arguments or {}
+            self.calls.append((name, args))
+            if name == "get_accounts":
+                return ok(fixture(name))
+            assert name == "get_pnl_trade_history" and args["span"] == "3month"
+            data = {"account_number": args["account_number"], "span": "3month", **pages[(args["account_number"], args.get("cursor"))]}
+            return CallToolResult(content=[], structured_content={"data": data}, is_error=False)
+
+    session = S()
+    trades = await RobinhoodMcpProvider(factory_for(session)).get_closed_trades()
+    assert [(t.symbol, t.side, t.qty, t.realized) for t in trades] == [
+        ("BBB", "buy", Decimal("5"), Decimal("-5.00")), ("AAA", "sell", Decimal("10"), Decimal("20.00"))]
 
 
 def test_implements_the_protocol(provider_from_fixtures):

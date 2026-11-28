@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, test } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { LiveState, StatusView } from "../api/types";
-import { portfolio } from "../test-fixtures";
+import { portfolio, stubFetch } from "../test-fixtures";
 import { AppShell } from "./AppShell";
 
 const status = (robinhood: "live" | "down" | "reauth" = "live"): StatusView => ({
@@ -33,14 +33,18 @@ beforeEach(() => {
   window.location.hash = "";
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("AppShell", () => {
-  test("nav has Trade, Strategy, Learn and News, and More holds the rest", () => {
+  test("nav has Trade, Strategy, Learn and News, and there is no Settings page any more", () => {
     render(<AppShell live={live()} />);
     const nav = screen.getByRole("navigation", { name: /main/i });
     const names = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
     expect(names).toEqual(["Trade", "Strategy", "Learn", "News"]);
-    fireEvent.click(screen.getByRole("button", { name: /More/ }));
-    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Booked trades", "Portfolio", "Settings"]);
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /More/ })).toBeNull();
   });
 
   test("tabs switch the page and mark the current one", () => {
@@ -49,16 +53,31 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Strategy" }));
     expect(screen.getByRole("button", { name: "Strategy" })).toHaveAttribute("aria-current", "page");
     expect(window.location.hash).toBe("#strategy");
-    fireEvent.click(screen.getByRole("button", { name: /More/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
-    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
-    expect(window.location.hash).toBe("#settings");
+    expect(window.location.hash).toBe("#strategy");
   });
 
-  test("starts on the tab named in the hash", () => {
-    window.location.hash = "#portfolio";
+  test("starts on the tab named in the hash, and an old Settings or Portfolio link lands on Trade", () => {
+    window.location.hash = "#strategy";
+    const first = render(<AppShell live={live()} />);
+    expect(screen.getByRole("button", { name: "Strategy" })).toHaveAttribute("aria-current", "page");
+    first.unmount();
+    for (const old of ["#settings", "#portfolio"]) {
+      window.location.hash = old;
+      const r = render(<AppShell live={live()} />);
+      expect(screen.getByRole("button", { name: "Trade" })).toHaveAttribute("aria-current", "page");
+      r.unmount();
+    }
+  });
+
+
+  test("Accounts is a button in the header that opens a modal", async () => {
+    vi.stubGlobal("fetch", stubFetch({ "/api/accounts": { accounts: [], month: "2026-11-01", all: {}, day: {}, regular: {}, calendar: [], month_gain: null, month_gain_pct: null } }).fn);
     render(<AppShell live={live()} />);
-    expect(screen.getByRole("heading", { name: "Portfolio" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Accounts" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Accounts" }));
+    expect(await screen.findByRole("dialog", { name: "Accounts" })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Accounts" })).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Accounts" })).toBeNull();
   });
 
   test("movers is a drawer that opens and collapses", () => {
@@ -78,14 +97,6 @@ describe("AppShell", () => {
     expect(screen.getByText("2 of 5")).toBeInTheDocument();
   });
 
-  test("booked trades opens from the More menu", () => {
-    render(<AppShell live={live()} />);
-    fireEvent.click(screen.getByRole("button", { name: /More/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Booked trades" }));
-    expect(screen.getByRole("heading", { name: "Booked trades" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Trades booked" })).toBeInTheDocument();
-  });
-
   test("no banner when connected and fresh", () => {
     render(<AppShell live={live()} />);
     expect(screen.queryByRole("status", { name: /out of date/i })).toBeNull();
@@ -97,10 +108,13 @@ describe("AppShell", () => {
     expect(screen.getByText(/out of date/i)).toBeInTheDocument();
   });
 
-  test("stale banner when disconnected, and the pill says offline", () => {
+  test("stale banner when disconnected, and the Health button turns red and says offline", () => {
     render(<AppShell live={live({ connected: false })} />);
     expect(screen.getByText(/connection lost/i)).toBeInTheDocument();
-    expect(screen.getByText(/offline/i)).toBeInTheDocument();
+    const pill = screen.getByTestId("source-pill");
+    expect(pill).toHaveTextContent("Health");
+    expect(pill).toHaveAttribute("data-tone", "bad");
+    expect(pill).toHaveAttribute("title", "Offline");
   });
 
   test("reconnect banner with the command when robinhood needs reauth", () => {
@@ -110,10 +124,20 @@ describe("AppShell", () => {
     expect(alert).toHaveTextContent("python -m mytrader.robinhood_login");
   });
 
-  test("pill summarises the sources", () => {
+  test("Health has a dot for the worst thing, and opens to each source and the AI cost with their own dots", async () => {
+    const usage = { today: "0.40", week: "2.10", month: "6.50", by_feature: {}, by_model: {}, budget_usd: "25", budget_used_pct: "26", can_spend: "ok" };
+    vi.stubGlobal("fetch", stubFetch({ "/api/ai/usage": usage }).fn);
     const { rerender } = render(<AppShell live={live()} />);
-    expect(screen.getByTestId("source-pill")).toHaveTextContent(/all sources live/i);
+    expect(screen.getByTestId("source-pill")).toHaveAttribute("data-tone", "ok");
+    fireEvent.click(screen.getByTestId("source-pill"));
+    const box = await screen.findByRole("dialog", { name: "Health" });
+    expect(within(box).getByRole("list", { name: "Data sources" })).toHaveTextContent("Robinhood account");
+    expect(await within(box).findByLabelText("AI cost")).toHaveTextContent("$6.50");
+    expect(within(box).getByLabelText("AI cost")).toHaveTextContent("of $25 this month");
     rerender(<AppShell live={live({ status: status("down") })} />);
-    expect(screen.getByTestId("source-pill")).toHaveTextContent(/1 source down/i);
+    expect(screen.getByTestId("source-pill")).toHaveAttribute("data-tone", "warn");
+    rerender(<AppShell live={live({ status: status("reauth") })} />);
+    expect(screen.getByTestId("source-pill")).toHaveAttribute("data-tone", "bad");
   });
+
 });

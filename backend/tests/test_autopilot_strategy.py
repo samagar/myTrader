@@ -6,6 +6,7 @@ import pytest
 from mytrader.db import Base, make_engine
 from mytrader.engine.autopilot_rules import DEFAULTS
 from mytrader.engine.autopilot_strategy import StrategyBook, describe, stats, tighten, trade_strategies
+from tests.test_api import config_path, container, demo_client  # noqa: F401 - fixtures
 from tests.test_autopilot import PLAN, build, now
 
 TODAY = datetime(2026, 11, 17, 15, 0, tzinfo=timezone.utc)  # Tuesday
@@ -111,3 +112,31 @@ async def test_defensive_caps_the_new_trades_in_the_plan(tmp_path):
     ap._strategy = lambda day: "defensive"
     out = await ap.plan()
     assert len(out["trades"]) == 4
+
+
+def test_the_feedback_endpoint_lists_only_what_belongs_to_the_strategy_and_removes_an_item(demo_client):
+    c = demo_client.app.state.container
+    c.feedback.add("orb", "2026-11-17", "learning", "Shorts did best.")
+    c.feedback.add("defensive", "2026-11-17", "learning", "Size down on gap days.")
+    # notes from before feedback was filed by strategy: placed by the day they are about, here the default strategy
+    c.learning.add_note("Post-mortem 2026-11-16, what we learned: Small shorts all ended green.", None, "postmortem")
+    c.learning.add_note("Post-mortem 2026-11-16, suggested change (losses, low confidence): Skip breaks against the bet. Evidence: 3 trades.", None, "postmortem")
+    c.learning.add_note("Never chase the first candle", None, "chat")  # a personal note, not feedback for any strategy
+    c.learning.add_note("Autopilot 2026-11-17: routine decision log", None, "autopilot")
+    orb = demo_client.get("/api/autopilot/feedback?strategy=orb").json()["items"]
+    assert {i["text"] for i in orb} == {"Shorts did best.", "Small shorts all ended green.", "Skip breaks against the bet. Evidence: 3 trades."}
+    assert {i["kind"] for i in orb} == {"learning", "suggestion"} and not any(i["general"] for i in orb)
+    assert [i["text"] for i in demo_client.get("/api/autopilot/feedback?strategy=defensive").json()["items"]] == ["Size down on gap days."]
+    assert demo_client.get("/api/autopilot/feedback?strategy=nope").status_code == 404
+    first = next(i for i in orb if i["id"].startswith("f:"))
+    assert demo_client.delete(f"/api/autopilot/feedback/{first['id']}").status_code == 200
+    assert "Shorts did best." not in [i["text"] for i in demo_client.get("/api/autopilot/feedback?strategy=orb").json()["items"]]
+
+
+def test_describe_limits_the_record_to_the_span_asked(book):
+    today = date(2026, 11, 17)
+    at = lambda back: datetime(2026, 11, 17, 18, tzinfo=timezone.utc) - timedelta(days=back)
+    rows = [{"id": 1, "pnl": D("10"), "r_multiple": D("1"), "closed_at": at(0)}, {"id": 2, "pnl": D("-5"), "r_multiple": D("-1"), "closed_at": at(3)},
+            {"id": 3, "pnl": D("7"), "r_multiple": D("1"), "closed_at": at(20)}]
+    net = lambda span: next(c for c in describe(book, rows, [], today, span)["strategies"] if c["id"] == "orb")["stats"]["trades"]
+    assert (net("today"), net("week"), net("month"), net("all")) == (1, 2, 3, 3)

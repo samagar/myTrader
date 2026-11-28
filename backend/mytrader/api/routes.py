@@ -490,6 +490,14 @@ async def accounts(request: Request) -> Any:
     return to_json(_container(request).accounts.view())
 
 
+@router.get("/real/trades")
+async def real_trades(request: Request) -> Any:
+    """Closed real trades from Robinhood's trade history, newest first (about the last three months)."""
+    c = _container(request)
+    rows = await c.real_trades.trades()
+    return to_json({"trades": rows, "error": c.real_trades.error, "available": c.real_trades.available})
+
+
 @router.get("/accounts/calendar")
 async def accounts_calendar(request: Request, ids: str = "", month: str | None = None) -> Any:
     """Daily realized gain for the accounts named in `ids` (comma separated, as shown in the UI)."""
@@ -579,22 +587,53 @@ async def paper_close(request: Request, trade_id: int) -> Any:
         raise HTTPException(404, detail="No such open practice trade.")
     if row["price"] is None:
         raise HTTPException(502, detail="No live price right now. Try again.")
-    container.paper.close_trade(trade_id, row["price"])
+    container.paper.close_trade(trade_id, row["price"], "override")  # your own sale: not judged as the strategy's result
     return to_json(await _paper_view(container))
 
 
 class PaperResetBody(BaseModel):
-    balance: Decimal = Decimal("20000")
+    balance: Decimal | None = None  # left out, the account goes back to its current base value
+
+
+class BaseBody(BaseModel):
+    balance: Decimal
 
 
 @router.post("/paper/reset")
-async def paper_reset(request: Request, body: PaperResetBody) -> Any:
+async def paper_reset(request: Request, body: PaperResetBody | None = None) -> Any:
+    """Sell every open practice trade at the live price (your override), then start the account again from its base value."""
     container = _container(request)
+    view = await _paper_view(container)
+    for row in view["open"]:
+        if row["price"] is not None:
+            container.paper.close_trade(row["id"], row["price"], "override")
     try:
-        container.paper.reset(body.balance)
+        container.paper.reset(body.balance if body and body.balance is not None else container.paper.base())
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from None
     return to_json(await _paper_view(container))
+
+
+@router.post("/paper/base")
+async def paper_base(request: Request, body: BaseBody) -> Any:
+    """Change the manual practice account's base value. Its trades stay as they are."""
+    container = _container(request)
+    try:
+        container.paper.set_base(body.balance)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return to_json(await _paper_view(container))
+
+
+@router.post("/autopilot/base")
+async def autopilot_base(request: Request, body: BaseBody) -> Any:
+    """Change Autopilot's practice account base value. Its trades stay as they are."""
+    container = _container(request)
+    try:
+        container.autopilot.book.set_base(body.balance)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return to_json(await _autopilot_view(container))
 
 
 class LearnBody(BaseModel):
@@ -671,19 +710,30 @@ async def autopilot(request: Request) -> Any:
     return to_json(await _autopilot_view(_container(request)))
 
 
+@router.get("/postmortem/latest")
+async def postmortem_latest(request: Request) -> Any:
+    """The review already run (today's, else the latest), without asking Sonnet again. Null when there is none."""
+    pm = _container(request).postmortem
+    return to_json(pm.kept(pm.today_key()) or pm.kept())
+
+
 @router.post("/postmortem/run")
-async def postmortem_run(request: Request) -> Any:
-    """Review every closed trade and ask Sonnet what to change. Only once the market is closed."""
+async def postmortem_run(request: Request, force: bool = False) -> Any:
+    """Review every closed trade and ask Sonnet what to change. Only once the market is closed. A review already
+    run today for the same trades is returned as it was, unless force is set."""
     from mytrader.portfolio.calendar import is_market_open
 
     container = _container(request)
+    kept = container.postmortem.kept(container.postmortem.today_key())
+    if kept is not None and not force:
+        return to_json(kept)
     if is_market_open(container.clock()):
         raise HTTPException(409, detail="The market is open. Run the post-mortem after 4:00 PM New York time.")
     why = container.postmortem.unavailable()
     if why:
         raise HTTPException(409, detail=why)
     try:
-        return to_json(await container.postmortem.run())
+        return to_json(await container.postmortem.run(force=force))
     except ValueError as exc:
         raise HTTPException(409, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -722,13 +772,93 @@ async def autopilot_set_rule(request: Request, body: RuleBody) -> Any:
 
 
 @router.get("/autopilot/strategies")
-async def autopilot_strategies(request: Request) -> Any:
-    """Each approach with its record so far, and which one runs on which day."""
+async def autopilot_strategies(request: Request, span: Literal["today", "week", "month", "all"] = "all") -> Any:
+    """Each approach with its record (for the span asked, all time by default), and which one runs on which day."""
     from mytrader.engine.autopilot_strategy import describe
 
     c = _container(request)
     today = c.clock().astimezone(NY).date()
+    return to_json(describe(c.strategies, c.autopilot.book.view({})["closed"], c.autopilot.days(limit=500), today, span))
+
+
+class StrategyDraft(BaseModel):
+    name: str = Field(max_length=60)
+    description: str = Field(max_length=700)
+    styles: list[str] = Field(default_factory=lambda: ["day", "swing"], max_length=2)
+    risk_factor: str = Field("1", max_length=6)
+    max_new_trades: int | None = None
+    max_position_pct: int | None = None
+
+
+class StrategySave(StrategyDraft):
+    review: str = Field(min_length=10, max_length=1500)
+
+
+@router.post("/autopilot/strategies/review")
+async def strategy_review(request: Request, body: StrategyDraft) -> Any:
+    """Sonnet reads a strategy you wrote and says whether it is clear, safe and testable. Saves nothing."""
+    from mytrader.engine.autopilot_strategy import validate_draft
+    from mytrader.engine.strategy_review import review_text
+
+    c = _container(request)
+    try:
+        clean = validate_draft(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    why = c.strategy_reviewer.unavailable()
+    if why:
+        raise HTTPException(409, detail=why)
+    try:
+        result = await c.strategy_reviewer.review(clean)
+    except RuntimeError as exc:
+        raise HTTPException(502, detail=str(exc)) from exc
+    return to_json({**result, "text": review_text(result)})
+
+
+@router.post("/autopilot/strategies")
+async def strategy_save(request: Request, body: StrategySave) -> Any:
+    """Keep a reviewed strategy as a custom one. It joins the list and can be scheduled like the others."""
+    from mytrader.engine.autopilot_strategy import describe
+
+    c = _container(request)
+    try:
+        sid = c.custom_strategies.create(body.model_dump(exclude={"review"}), body.review)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    today = c.clock().astimezone(NY).date()
+    return to_json({"id": sid, **describe(c.strategies, c.autopilot.book.view({})["closed"], c.autopilot.days(limit=500), today)})
+
+
+@router.delete("/autopilot/strategies/{strategy_id}")
+async def strategy_delete(request: Request, strategy_id: str) -> Any:
+    """Remove a custom strategy. Days scheduled for it fall back to the default."""
+    from mytrader.engine.autopilot_strategy import describe
+
+    c = _container(request)
+    if not c.custom_strategies.delete(strategy_id):
+        raise HTTPException(404, detail="Only a strategy you added can be removed.")
+    today = c.clock().astimezone(NY).date()
     return to_json(describe(c.strategies, c.autopilot.book.view({})["closed"], c.autopilot.days(limit=500), today))
+
+
+@router.post("/autopilot/strategies/{strategy_id}/run")
+async def strategy_run(request: Request, strategy_id: str) -> Any:
+    """Run a strategy once, now, on the manual practice account: Sonnet plans under it, every trade is placed at
+    live prices, and a summary of the orders is kept. Practice money only."""
+    c = _container(request)
+    try:
+        run = await c.practice_runner.run_now(strategy_id)
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, detail=str(exc)) from exc
+    return to_json(c.strategy_runs.add(run))
+
+
+@router.get("/autopilot/strategies/{strategy_id}/runs")
+async def strategy_runs(request: Request, strategy_id: str, limit: int = Query(10, ge=1, le=50)) -> Any:
+    """The earlier runs of a strategy, newest first, each with its summary of orders."""
+    return to_json(_container(request).strategy_runs.recent(strategy_id, limit))
 
 
 class ScheduleBody(BaseModel):
@@ -754,10 +884,77 @@ async def autopilot_schedule(request: Request, body: ScheduleBody) -> Any:
     return to_json(describe(c.strategies, c.autopilot.book.view({})["closed"], c.autopilot.days(limit=500), today))
 
 
+_NOTE_KINDS = (
+    (re.compile(r"^Post-mortem (\d{4}-\d{2}-\d{2}), did not go well: (.*)$", re.S), "went_wrong"),
+    (re.compile(r"^Post-mortem (\d{4}-\d{2}-\d{2}), why: (.*)$", re.S), "why"),
+    (re.compile(r"^Post-mortem (\d{4}-\d{2}-\d{2}), what we learned: (.*)$", re.S), "learning"),
+    (re.compile(r"^Post-mortem (\d{4}-\d{2}-\d{2}), suggested change[^:]*: (.*)$", re.S), "suggestion"),
+    (re.compile(r"^Autopilot lesson (\d{4}-\d{2}-\d{2}): (.*)$", re.S), "lesson"),
+)
+
+
+def _legacy_feedback(note: dict) -> dict | None:
+    """An older post-mortem or Autopilot note read as feedback: its kind, the day it is about and its plain text."""
+    for pattern, kind in _NOTE_KINDS:
+        m = pattern.match(note["text"])
+        if m:
+            return {"day": m.group(1), "kind": kind, "text": m.group(2).strip()}
+    return None
+
+
+@router.get("/autopilot/feedback")
+async def autopilot_feedback(request: Request, strategy: str = "orb") -> Any:
+    """What was learned on days this strategy ran, newest first. Notes written before feedback was filed by
+    strategy are placed by the day they are about, using the strategy that day's plan recorded."""
+    from mytrader.engine.autopilot_strategy import DEFAULT, STRATEGIES
+
+    if strategy not in STRATEGIES:
+        raise HTTPException(404, detail="No such strategy.")
+    c = _container(request)
+    own = c.feedback.for_strategy(strategy)
+    ran = {d["day"]: (d.get("plan") or {}).get("strategy") or DEFAULT for d in c.autopilot.days(limit=500)}
+    have = {f["text"] for f in own}
+    older = []
+    for n in c.learning.notes(300):
+        parsed = _legacy_feedback(n)
+        if parsed is None or ran.get(parsed["day"], DEFAULT) != strategy or parsed["text"] in have:
+            continue
+        older.append({"id": f"n:{n['id']}", "created_at": n["created_at"], "day": parsed["day"], "strategy": strategy,
+                      "kind": parsed["kind"], "text": parsed["text"], "source": n["source"], "general": False})
+    items = sorted([*own, *older], key=lambda f: (f["day"], f["created_at"]), reverse=True)
+    return to_json({"strategy": strategy, "items": items})
+
+
+@router.delete("/autopilot/feedback/{item_id}")
+async def autopilot_feedback_delete(request: Request, item_id: str) -> Any:
+    """Remove one item of feedback: `f:12` for a strategy's own, `n:7` for a general note."""
+    c = _container(request)
+    kind, _, raw = item_id.partition(":")
+    if not raw.isdigit() or kind not in ("f", "n"):
+        raise HTTPException(422, detail="Use f:<number> or n:<number>.")
+    ok = c.feedback.delete(int(raw)) if kind == "f" else c.learning.delete_note(int(raw))
+    if not ok:
+        raise HTTPException(404, detail="No such item.")
+    return {"ok": True}
+
+
 @router.get("/longterm")
 async def longterm(request: Request) -> Any:
     """Top five long-term quality companies and ETFs by a fixed, visible screen. First call takes ~15 s."""
     return to_json(await _container(request).longterm.view())
+
+
+@router.get("/quotes")
+async def quotes(request: Request, symbols: str = "") -> Any:
+    """Last price and today's move for up to 40 symbols (the Suggestions list checks its picks against these)."""
+    names = [x.strip().upper() for x in symbols.split(",") if re.fullmatch(r"[A-Za-z0-9.\-]{1,8}", x.strip())][:40]
+    if not names:
+        return {}
+    try:
+        got = await _container(request).quote_provider.get_quotes(names)
+    except ProviderError:
+        return {}
+    return to_json({s: {"price": q.price, "change_pct": ((q.price - q.prior_close) / q.prior_close * 100).quantize(Decimal("0.01")) if q.prior_close else None, "ts": q.ts} for s, q in got.items()})
 
 
 @router.get("/opening-range")
@@ -802,7 +999,7 @@ async def autopilot_run(request: Request, body: AutopilotRunBody) -> Any:
 async def autopilot_reset(request: Request, body: PaperResetBody) -> Any:
     container = _container(request)
     try:
-        container.autopilot.reset(body.balance)
+        container.autopilot.reset(body.balance if body.balance is not None else container.autopilot.book.base())
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from None
     return to_json(await _autopilot_view(container))

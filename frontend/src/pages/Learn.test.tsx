@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { stubFetch } from "../test-fixtures";
 import { Learn } from "./Learn";
@@ -14,7 +14,7 @@ test("the library lists every entry on the left with topic tags and shows detail
   vi.stubGlobal("fetch", stubFetch({}).fn);
   render(<Learn />);
   const tags = within(screen.getByRole("group", { name: "Topic" }));
-  for (const t of ["All", "Indicators", "Setups", "Risk", "Shorting", "Tax", "Learning"]) {
+  for (const t of ["All", "Indicators", "Setups", "Risk", "Shorting", "Tax"]) {
     expect(tags.getByRole("button", { name: new RegExp(`^${t}`) })).toBeInTheDocument();
   }
   const list = screen.getByRole("list", { name: "All entries" });
@@ -40,28 +40,11 @@ test("a tag narrows the list and search filters it", () => {
   expect(screen.getByRole("list", { name: "All entries" })).not.toHaveTextContent("wash-sale");
 });
 
-test("Learning lists what closed practice trades teach", async () => {
-  vi.stubGlobal("fetch", stubFetch({ "/api/paper": paper }).fn);
-  render(<Learn />);
-  fireEvent.click(within(screen.getByRole("group", { name: "Topic" })).getByRole("button", { name: /^Learning/ }));
-  const row = await screen.findByRole("button", { name: /TSLA · Day long · −1.00R/ });
-  fireEvent.click(row);
-  const article = screen.getByRole("article", { name: "TSLA trade review" });
-  expect(within(article).getByText("The stop was hit.", { exact: false })).toBeInTheDocument();
-  expect(within(article).getByText("What it teaches")).toBeInTheDocument();
-});
-
-test("Learning holds notes you record, and you can add one", async () => {
+test("Learn is lessons only: no trade reviews, daily log or learning notes", async () => {
   const notes = [{ id: 1, created_at: "2026-11-10T15:00:00Z", text: "Never chase the first candle", symbol: "AAPL", source: "chat" }];
-  const f = stubFetch({ "/api/learn/notes": notes });
-  vi.stubGlobal("fetch", f.fn);
+  vi.stubGlobal("fetch", stubFetch({ "/api/learn/notes": notes, "/api/paper": paper }).fn);
   render(<Learn />);
-  fireEvent.click(within(screen.getByRole("group", { name: "Topic" })).getByRole("button", { name: /^Learning/ }));
-  fireEvent.click(await screen.findByRole("button", { name: /My learning notes/ }));
-  const article = screen.getByRole("article", { name: "My learning notes" });
-  expect(await within(article).findByText("Never chase the first candle")).toBeInTheDocument();
-  expect(within(article).getByText(/AAPL · from chat/)).toBeInTheDocument();
-  fireEvent.change(within(article).getByLabelText("New learning"), { target: { value: "Size by the stop" } });
-  fireEvent.click(within(article).getByRole("button", { name: "Add" }));
-  await waitFor(() => expect(f.calls.some((c) => c.init?.method === "POST" && c.url === "/api/learn/notes")).toBe(true));
+  expect(within(screen.getByRole("group", { name: "Topic" })).queryByRole("button", { name: /^Learning/ })).toBeNull();
+  const list = screen.getByRole("list", { name: "All entries" });
+  for (const gone of [/Practice scorecard/, /Track record/, /Daily log/, /TSLA/, /My learning notes/]) expect(within(list).queryByRole("button", { name: gone })).toBeNull();
 });

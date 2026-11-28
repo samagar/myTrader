@@ -22,10 +22,12 @@ class Goals(BaseModel):
     daily_pct: Decimal = Field(Decimal("2"), gt=0)
     weekly_pct: Decimal = Field(Decimal("10"), gt=0)
     monthly_pct: Decimal = Field(Decimal("40"), gt=0)
+    daily_usd: Decimal | None = Field(None, gt=0)  # the daily goal in dollars, on your Day accounts; replaces daily_pct when set
 
 
 class Risk(BaseModel):
     daily_loss_limit_pct: Decimal = Field(Decimal("1"), gt=0)
+    daily_loss_limit_usd: Decimal | None = Field(None, gt=0)  # the daily loss limit in dollars, on your Day accounts
     pdt_warn_equity: Decimal = Field(Decimal("27500"), ge=0)
 
 

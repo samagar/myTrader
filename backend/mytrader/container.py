@@ -3,6 +3,7 @@ live updates. The demo and real apps differ only in what is passed to the constr
 import asyncio
 import logging
 import tempfile
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
@@ -32,6 +33,7 @@ from mytrader.engine.regime import RegimeService
 from mytrader.models import Bar, Quote
 from mytrader.portfolio.calendar import NY, is_market_open, sessions_between, xnys
 from mytrader.portfolio.goals import GoalsView, compute_goals, from_rows
+from mytrader.portfolio.real_trades import RealTrades
 from mytrader.portfolio.service import PortfolioService
 from mytrader.portfolio.stream import QuoteStream, Throttle
 from mytrader.portfolio.tables import DailyPnl
@@ -58,7 +60,9 @@ from mytrader.engine.autopilot import Autopilot
 from mytrader.providers.base import ProviderError
 from mytrader.portfolio.equity_log import EquityLog
 from mytrader.providers.history import MarketHistory
-from mytrader.engine.autopilot_strategy import StrategyBook
+from mytrader.engine.autopilot_strategy import CustomStrategies, RunBook, StrategyBook
+from mytrader.engine.strategy_review import StrategyReviewer
+from mytrader.engine.strategy_feedback import FeedbackBook, attach_review
 from mytrader.engine.autopilot_rules import RuleBook
 from mytrader.engine.longterm import LongTermScreen
 from mytrader.engine.postmortem import PostMortem
@@ -154,6 +158,7 @@ class Container:
         self.chat = Chat(client, self.ledger)
         self.watchlist = Watchlist(engine)
         self.accounts = AccountBook(engine, clock)
+        self.real_trades = RealTrades(None if demo else getattr(self.portfolio._portfolio, "get_closed_trades", None), clock)
         self.news_store = NewsStore(engine)
         self.general_news = GeneralNews(clock)
         self.calendar = Calendar(clock)
@@ -166,12 +171,28 @@ class Container:
         self.harvest_cache: dict | None = None  # the last tax-loss harvesting result and when it was worked out
         self.autopilot_rules = RuleBook(engine, clock)
         self.strategies = StrategyBook(engine, clock)
+        self.custom_strategies = CustomStrategies(engine, clock)
+        self.strategy_reviewer = StrategyReviewer(client, self.ledger, self.autopilot_rules)
+        self.feedback = FeedbackBook(engine, clock)
         self.autopilot = Autopilot(
             engine, PaperBook(engine, clock, lambda: self.autopilot._r()["risk_pct"], account=AutoAccount, trade=AutoTrade), client, self.ledger,
             ideas=lambda: self.morning.view() if self.morning else {}, prices=self._autopilot_prices,
             bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
             market=self._autopilot_market, clock=clock, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
             prior_closes=self._prior_closes, rules=self.autopilot_rules.values, strategy=self.strategies.for_day,
+            feedback=self.feedback.texts,
+            file_feedback=lambda strat, day, kind, text: self.feedback.add(strat, day, kind, text, "autopilot"),
+            limits=self.practice_limits,
+        )
+        self.strategy_runs = RunBook(engine)
+        # the same planner on the manual practice account, used only for "run now" (it keeps no day record)
+        self.practice_runner = Autopilot(
+            engine, self.paper, client, self.ledger,
+            ideas=lambda: self.morning.view() if self.morning else {}, prices=self._autopilot_prices,
+            bars_since=self._autopilot_bars, notes=lambda: [n["text"] for n in self.learning.notes(8)],
+            market=self._autopilot_market, clock=clock, prior_closes=self._prior_closes,
+            rules=self.autopilot_rules.values, strategy=self.strategies.for_day, feedback=self.feedback.texts,
+            limits=self.practice_limits,
         )
         self.longterm = LongTermScreen()
         self.postmortem = PostMortem(
@@ -179,7 +200,8 @@ class Container:
             minute=self._autopilot_bars_range, daily=self._postmortem_daily,
             context=lambda book, i: self.autopilot.trade_context(i) if book == "autopilot" else {}, clock=clock,
             client=client, ledger=self.ledger, learn=lambda t, sym, src: self.learning.add_note(t, sym, src),
-            rules=self.autopilot_rules,
+            rules=self.autopilot_rules, engine=engine,
+            feedback=lambda day, advice: attach_review(self.feedback, self.strategies.for_day(date.fromisoformat(day)), day, advice),
         )
         self.equity_log = EquityLog(engine, clock)
         self.market_history = MarketHistory()
@@ -187,6 +209,7 @@ class Container:
         self._job_lock = asyncio.Lock()  # sync and close_day must never overlap
         self._runner: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()  # syncs asked for outside the schedule
+        self._day_cache: tuple[float, tuple[Decimal, Decimal] | None] | None = None
 
     @classmethod
     def demo(
@@ -544,6 +567,28 @@ class Container:
     def _today(self) -> date:
         return self.clock().astimezone(NY).date()
 
+    def _day_figures(self) -> tuple[Decimal, Decimal] | None:
+        """Today's change and the starting value of your Day accounts together, or None when there are none."""
+        now = time.monotonic()
+        if self._day_cache is not None and now - self._day_cache[0] < 5:
+            return self._day_cache[1]
+        g = self.accounts.view()["day"]
+        figures = None
+        if g["count"] and g["day_change"] is not None and g["equity"] is not None and g["equity"] - g["day_change"] > 0:
+            figures = (g["day_change"], g["equity"] - g["day_change"])
+        self._day_cache = (now, figures)
+        return figures
+
+    def practice_limits(self) -> dict:
+        """Your real limits as the practice accounts' ceilings: risk per trade and trades a day, and the daily
+        loss limit and goal as a percent (a dollar amount is the same share of a Day account's value)."""
+        s = self.settings
+        day = self._day_figures()
+        base = day[1] if day else None
+        loss = s.risk.daily_loss_limit_usd / base * 100 if base and s.risk.daily_loss_limit_usd is not None else s.risk.daily_loss_limit_pct
+        goal = s.goals.daily_usd / base * 100 if base and s.goals.daily_usd is not None else s.goals.daily_pct
+        return {"risk_pct": s.signals.risk_per_trade_pct, "max_new_trades": s.signals.max_trades_per_day, "loss_pct": loss, "goal_pct": goal}
+
     def goals_view(self) -> GoalsView:
         """A stored daily_pnl row is final. Without one, today comes from a view of today; a
         view still showing an earlier session says nothing about today."""
@@ -562,6 +607,9 @@ class Container:
             complete = view.day_pnl_complete and not view.baseline_approximate
         else:
             pnl, equity, complete = None, view.baseline_equity, False
+        day = self._day_figures()
+        if day is not None:  # goals and the loss limit are measured on the accounts you day trade in
+            return compute_goals([], day[0], day[1], today, self.settings, True, force_today=True)
         return compute_goals(history, pnl, equity, today, self.settings, complete)
 
     def status_view(self) -> dict:

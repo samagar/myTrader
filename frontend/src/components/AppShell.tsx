@@ -2,18 +2,17 @@ import { ChatDock } from "./ChatDock";
 import { ChatFocusProvider } from "./ChatFocus";
 import { useEffect, useState } from "react";
 import { useNewsBadge } from "../lib/useNewsBadge";
-import type { LiveState, StatusView } from "../api/types";
+import type { LiveState } from "../api/types";
 import { Learn } from "../pages/Learn";
 import { News } from "../pages/News";
 import { Strategy } from "../pages/Strategy";
-import { Booked } from "../pages/Booked";
-import { Portfolio } from "../pages/Portfolio";
-import { Settings } from "../pages/Settings";
 import { Trade } from "../pages/Trade";
 import { useTheme } from "../lib/theme";
+import { AccountsModal } from "./AccountsModal";
+import { Clock } from "./Clock";
 import { GuardBar } from "./GuardBar";
+import { HealthMenu } from "./HealthMenu";
 import { MarketBar } from "./MarketBar";
-import { SymbolPanel } from "./TickerSearch";
 import { MoversDrawer } from "./TopMovers";
 
 const TABS = [
@@ -22,30 +21,11 @@ const TABS = [
   { id: "learn", label: "Learn" },
   { id: "news", label: "News" },
 ] as const;
-// pages that are not main tabs, reached from the More menu
-const MORE = [
-  { id: "booked", label: "Booked trades" },
-  { id: "portfolio", label: "Portfolio" },
-  { id: "settings", label: "Settings" },
-] as const;
-type TabId = (typeof TABS)[number]["id"] | (typeof MORE)[number]["id"];
+type TabId = (typeof TABS)[number]["id"];
 
 function tabFromHash(): TabId {
   const id = window.location.hash.replace(/^#/, "");
-  return [...TABS, ...MORE].find((t) => t.id === id)?.id ?? "trade";
-}
-
-type Tone = "ok" | "warn" | "bad";
-
-function sourcePill(connected: boolean, status: StatusView | null): { text: string; tone: Tone } {
-  if (!connected) return { text: "Offline", tone: "bad" };
-  if (!status) return { text: "Waiting for data", tone: "warn" };
-  const states = Object.values(status.sources);
-  if (states.some((s) => s.state === "reauth")) return { text: "Robinhood needs reconnecting", tone: "bad" };
-  const down = states.filter((s) => s.state === "down").length;
-  if (down > 0) return { text: `${down} ${down === 1 ? "source" : "sources"} down`, tone: "warn" };
-  if (states.length === 0) return { text: "Waiting for data", tone: "warn" };
-  return { text: "All sources live", tone: "ok" };
+  return TABS.find((t) => t.id === id)?.id ?? "trade";
 }
 
 function Banners({ live }: { live: LiveState }) {
@@ -73,24 +53,21 @@ function Banners({ live }: { live: LiveState }) {
   );
 }
 
-function Page({ tab, live }: { tab: TabId; live: LiveState }) {
-  if (tab === "trade") return <Trade live={live} />;
-  if (tab === "booked") return <Booked live={live} />;
+function Page({ tab, live, moversOpen, onMovers, open }: { tab: TabId; live: LiveState; moversOpen: boolean; onMovers: () => void; open: { symbol: string; n: number } | null }) {
+  if (tab === "trade") return <Trade live={live} moversOpen={moversOpen} onMovers={onMovers} open={open} />;
   if (tab === "strategy") return <Strategy />;
   if (tab === "news") return <News />;
-  if (tab === "portfolio") return <Portfolio live={live} />;
   if (tab === "learn") return <Learn />;
-  if (tab === "settings") return <Settings live={live} />;
-  return <Trade live={live} />;
+  return <Trade live={live} moversOpen={moversOpen} onMovers={onMovers} open={open} />;
 }
 
 export function AppShell({ live }: { live: LiveState }) {
   const [tab, setTab] = useState<TabId>(tabFromHash);
   const [theme, toggleTheme] = useTheme();
   const [movers, setMovers] = useState(false);
-  const [more, setMore] = useState(false);
+  const [accountsOpen, setAccountsOpen] = useState(false);
   const badge = useNewsBadge();
-  const [symbol, setSymbol] = useState<string | null>(null);
+  const [open, setOpen] = useState<{ symbol: string; n: number } | null>(null); // a mover picked: Trade shows it in its details
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash());
@@ -102,7 +79,6 @@ export function AppShell({ live }: { live: LiveState }) {
     window.location.hash = id;
     setTab(id);
   };
-  const pill = sourcePill(live.connected, live.status);
 
   return (
     <ChatFocusProvider>
@@ -110,50 +86,42 @@ export function AppShell({ live }: { live: LiveState }) {
     <div className="shell">
       <header className="topbar">
         <span className="brand">myTrader</span>
+        <nav className="tabs" aria-label="Main">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className="tab"
+              aria-current={tab === t.id ? "page" : undefined}
+              onClick={() => select(t.id)}
+            >
+              {t.label}
+              {t.id === "news" && (badge.count > 0 || badge.mine) && <span className="tab-badge" aria-label={`${badge.count} new${badge.mine ? ", one of your stocks reports soon" : ""}`}>{badge.count > 0 ? badge.count : "•"}</span>}
+            </button>
+          ))}
+        </nav>
+        <GuardBar guard={live.guard} />
         <div className="topbar-right">
+          <Clock />
           {live.status?.demo && <span className="pill demo">Demo data</span>}
-          <button type="button" className="icon-btn" aria-pressed={movers} onClick={() => setMovers((m) => !m)}>Movers</button>
-          <span className="more">
-            <button type="button" className="icon-btn" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore((m) => !m)}>More ▾</button>
-            {more && (
-              <ul className="more-menu" role="menu">
-                {MORE.map((m) => <li key={m.id} role="none"><button type="button" role="menuitem" className="more-item" onClick={() => { select(m.id); setMore(false); }}>{m.label}</button></li>)}
-              </ul>
+          <button type="button" className="icon-btn theme-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
+            {theme === "dark" ? (
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor" /><g stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3L7 7M17 17l1.7 1.7M5.3 18.7L7 17M17 7l1.7-1.7" /></g></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z" fill="currentColor" /></svg>
             )}
-          </span>
-          <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
-            {theme === "dark" ? "Light" : "Dark"}
           </button>
-          <span className="pill" data-tone={pill.tone} data-testid="source-pill">
-            <span className="dot" aria-hidden="true" />
-            {pill.text}
-          </span>
+          <button type="button" className="icon-btn" aria-haspopup="dialog" aria-expanded={accountsOpen} onClick={() => setAccountsOpen(true)}>Accounts</button>
+          <HealthMenu connected={live.connected} status={live.status} />
         </div>
       </header>
-      <div className="tabbar">
-      <nav className="tabs" aria-label="Main">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className="tab"
-            aria-current={tab === t.id ? "page" : undefined}
-            onClick={() => select(t.id)}
-          >
-            {t.label}
-            {t.id === "news" && (badge.count > 0 || badge.mine) && <span className="tab-badge" aria-label={`${badge.count} new${badge.mine ? ", one of your stocks reports soon" : ""}`}>{badge.count > 0 ? badge.count : "•"}</span>}
-          </button>
-        ))}
-      </nav>
-        <GuardBar guard={live.guard} />
-      </div>
       <MarketBar />
       <Banners live={live} />
       <div className="with-drawer">
-        <div className="main-col"><Page tab={tab} live={live} /></div>
-        {movers && <MoversDrawer inPlay={live.in_play} onOpen={setSymbol} onClose={() => setMovers(false)} />}
+        <div className="main-col"><Page tab={tab} live={live} moversOpen={movers} onMovers={() => setMovers((m) => !m)} open={open} /></div>
+        {movers && <MoversDrawer inPlay={live.in_play} onOpen={(s) => { setOpen((o) => ({ symbol: s, n: (o?.n ?? 0) + 1 })); if (tab !== "trade") { window.location.hash = "trade"; setTab("trade"); } }} onClose={() => setMovers(false)} />}
       </div>
-      {symbol && <SymbolPanel symbol={symbol} onClose={() => setSymbol(null)} onChange={() => {}} />}
+      {accountsOpen && <AccountsModal onClose={() => setAccountsOpen(false)} />}
       <ChatDock tab={tab} symbol={focus} />
     </div>
       )}

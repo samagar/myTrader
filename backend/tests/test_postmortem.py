@@ -167,3 +167,25 @@ def test_the_post_mortem_is_refused_while_the_market_is_open_and_saving_needs_a_
     r = demo_client.post("/api/postmortem/run")
     assert r.status_code == 409 and "market is open" in r.json()["detail"].lower()
     assert demo_client.post("/api/postmortem/save").status_code == 409
+
+
+# --- kept per day, and filed under the strategy that ran -------------------------------------------
+
+@pytest.mark.asyncio
+async def test_a_review_already_run_today_is_returned_without_asking_sonnet_again_unless_forced():
+    pm, msgs = service([])
+    first = await pm.run()
+    again = await pm.run()
+    assert len(msgs.calls) == 1 and again["cached"] is True and again["advice"] == first["advice"]
+    assert pm.kept(first["day"])["advice"] == first["advice"]
+    await pm.run(force=True)
+    assert len(msgs.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_findings_are_filed_under_the_strategy_automatically():
+    filed = []
+    pm, _ = service([])
+    pm._feedback = lambda day, advice: filed.append((day, advice["learnings"]))
+    await pm.run()
+    assert filed == [("2026-11-17", ["Shorts did best."])]

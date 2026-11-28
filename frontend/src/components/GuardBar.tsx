@@ -13,7 +13,7 @@ export function GuardBar({ guard }: { guard: Guard | null }) {
   if (!guard) return null;
   const notes = [...guard.reasons, ...(guard.time_warning ? [guard.time_warning] : [])];
   return (
-    <section className="guard" data-state={guard.state} aria-label="Guardrails">
+    <section className="guard" data-state={guard.state} aria-label="Guardrails" title={notes.join(" · ") || undefined}>
       <strong>{TITLES[guard.state]}</strong>
       <span className="lbl">Trades <b>{`${guard.trades_today} of ${guard.max_trades}`}</b></span>
       <span className="lbl">

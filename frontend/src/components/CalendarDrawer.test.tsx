@@ -14,12 +14,16 @@ const view = {
   ipos: [],
 };
 
-test("shows market-wide events, earnings with your stocks marked, and an empty IPO list", async () => {
+test("market-wide, earnings and IPOs are filters over one list, with your stocks marked", async () => {
   vi.stubGlobal("fetch", stubFetch({ "/api/calendar": view }).fn);
   render(<CalendarDrawer onClose={() => {}} />);
   expect(await screen.findByText("Retail Sales")).toBeInTheDocument();
   expect(screen.getByText("NVDA")).toBeInTheDocument();
   expect(screen.getByText("yours")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Earnings/ }));
+  expect(screen.queryByText("Retail Sales")).toBeNull();
+  expect(screen.getByText("NVDA")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^IPOs/ }));
   expect(screen.getByText("No IPOs expected in this window.")).toBeInTheDocument();
 });
 

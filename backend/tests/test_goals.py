@@ -113,3 +113,21 @@ def test_missing_sessions_do_not_shrink_expected_pace():
     g = compute_goals([], D("1000"), D("50000"), date(2026, 11, 5), S)
     assert g.week.missing_days == 3 and g.week.pace == "behind"
     assert g.month.pace == "behind"
+
+
+def test_goal_and_loss_limit_in_dollars_are_measured_on_the_day_accounts():
+    s = Settings()
+    s.goals.daily_usd, s.risk.daily_loss_limit_usd = D("60"), D("30")
+    quiet = compute_goals([], D("20"), D("2900"), date(2026, 11, 17), s)
+    assert quiet.today.target_usd == D("60") and quiet.loss_limit_usd == D("30") and not quiet.goal_hit and not quiet.loss_limit_hit
+    hit = compute_goals([], D("61"), D("2900"), date(2026, 11, 17), s)
+    assert hit.goal_hit and not hit.loss_limit_hit
+    lost = compute_goals([], D("-31"), D("2900"), date(2026, 11, 17), s)
+    assert lost.loss_limit_hit and lost.loss_limit_used_usd == D("31")
+
+
+def test_a_weekend_shows_the_day_accounts_last_change_but_sends_no_alerts():
+    s = Settings()
+    s.risk.daily_loss_limit_usd = D("30")
+    sat = compute_goals([], D("-35"), D("2900"), date(2026, 11, 21), s, force_today=True)  # a Saturday
+    assert sat.today_known and sat.loss_limit_hit and not sat.alerts_allowed

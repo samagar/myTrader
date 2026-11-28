@@ -89,10 +89,71 @@ describe("Auto practice", () => {
   test("the Side and Type filters narrow the trades", async () => {
     render(<Trade live={live()} />);
     await screen.findByText("OPEN1");
-    fireEvent.click(screen.getByRole("button", { name: "Short" }));
+    fireEvent.click(screen.getByRole("button", { name: "Side" }));
+    fireEvent.click(screen.getByRole("option", { name: "Short" }).querySelector("button")!);
     const list = screen.getByRole("region", { name: "Trades" });
     expect(within(list).queryByText("OPEN1")).toBeNull();
     expect(within(list).getByText("LOSS1")).toBeInTheDocument();
+  });
+});
+
+describe("Selling and resetting the practice account", () => {
+  const routes = () => {
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
+    return stubFetch({
+      "/api/morning": morning, "/api/paper": paper, "/api/autopilot": autopilot, "/api/longterm": { as_of: "x", stocks: [], etfs: [], screened: 0, note: "" },
+      "/api/markets": [], "/api/watchlist": [], "/api/paper/1/close": () => json({ ...paper, open: [] }), "/api/paper/reset": () => json({ ...paper, open: [] }),
+      "/api/symbol/OPEN1": symbolView, "/api/chart/OPEN1": { symbol: "OPEN1", span: "1D", candles: [] },
+    });
+  };
+
+  test("Manual practice has a Sell button on every open trade, which asks first and is marked as your override", async () => {
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
+    const f = stubFetch({
+      "/api/morning": morning, "/api/paper": { ...paper, open: [row(1, "OPEN1"), row(3, "OPEN2")] }, "/api/autopilot": autopilot, "/api/longterm": { as_of: "x", stocks: [], etfs: [], screened: 0, note: "" },
+      "/api/markets": [], "/api/watchlist": [], "/api/paper/1/close": () => json(paper),
+      "/api/symbol/OPEN1": symbolView, "/api/chart/OPEN1": { symbol: "OPEN1", span: "1D", candles: [] }, "/api/symbol/OPEN2": symbolView, "/api/chart/OPEN2": { symbol: "OPEN2", span: "1D", candles: [] },
+    });
+    vi.stubGlobal("fetch", f.fn);
+    const ask = vi.spyOn(window, "confirm");
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    expect(await screen.findAllByRole("button", { name: /^Sell / })).toHaveLength(2);
+    ask.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Sell OPEN1" }));
+    expect(f.calls.some((c) => c.url === "/api/paper/1/close")).toBe(false); // it asked, and you said no
+    expect(ask.mock.calls[0][0]).toMatch(/override/);
+    ask.mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole("button", { name: "Sell OPEN1" }));
+    await vi.waitFor(() => expect(f.calls.some((c) => c.url === "/api/paper/1/close" && c.init?.method === "POST")).toBe(true));
+    expect(await screen.findByText(/Sold OPEN1. It is marked as your override/)).toBeInTheDocument();
+    ask.mockRestore();
+  });
+
+  test("Reset account sells everything and resets, after asking, and says it is your override", async () => {
+    const f = routes();
+    vi.stubGlobal("fetch", f.fn);
+    const ask = vi.spyOn(window, "confirm");
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
+    ask.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Reset account" }));
+    expect(f.calls.some((c) => c.url === "/api/paper/reset")).toBe(false); // cancelled
+    expect(ask.mock.calls[0][0]).toMatch(/Sell every open practice trade.*override/);
+    ask.mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole("button", { name: "Reset account" }));
+    await vi.waitFor(() => expect(f.calls.some((c) => c.url === "/api/paper/reset" && c.init?.method === "POST")).toBe(true));
+    expect(await screen.findByText(/back to \$20,000/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset account" })).not.toBeNull();
+    ask.mockRestore();
+  });
+
+  test("Auto practice has no Reset or Sell: Autopilot manages its own account", async () => {
+    vi.stubGlobal("fetch", routes().fn);
+    render(<Trade live={live()} />);
+    await screen.findByText("OPEN1");
+    expect(screen.queryByRole("button", { name: "Reset account" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Sell / })).toBeNull();
   });
 });
 
@@ -165,43 +226,66 @@ describe("Manual practice and suggestions", () => {
 
 const group = (equity: string, count: number) => ({ count, equity, day_change: "10", day_pct: "0.1", realized: "0", unrealized: "10" });
 const acctView = {
-  month: "2026-11-01", accounts: [{ id: "••4821", kind: "regular", equity: "50000", day_change: "10", day_pct: "0.1", realized: "0", unrealized: "10" }],
-  all: group("50000", 1), day: group("0", 0), regular: group("50000", 1), calendar: [], month_gain: null, month_gain_pct: null,
+  month: "2026-11-01",
+  accounts: [
+    { id: "••4821", kind: "regular", name: "IRA", equity: "50000", day_change: "10", day_pct: "0.1", realized: "0", unrealized: "10" },
+    { id: "••9999", kind: "day", name: "Joint", equity: "20000", day_change: "5", day_pct: "0.1", realized: "20", unrealized: "5" },
+  ],
+  all: group("70000", 2), day: group("20000", 1), regular: group("50000", 1), calendar: [], month_gain: null, month_gain_pct: null,
+};
+const realView = {
+  available: true, error: null,
+  trades: [{ id: "t1", account: "••9999", symbol: "CLSD", side: "long", qty: "10", entry: "10.00", exit: "12.00", pnl: "20.00", pnl_pct: "20.00", closed_at: new Date().toISOString() }],
 };
 
 describe("Real accounts panes", () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.stubGlobal("fetch", stubFetch({
       "/api/morning": morning, "/api/paper": paper, "/api/autopilot": autopilot, "/api/longterm": { as_of: "x", stocks: [], etfs: [], screened: 0, note: "" },
-      "/api/markets": [], "/api/watchlist": [], "/api/accounts": acctView, "/api/symbol/NVDA": symbolView, "/api/chart/NVDA": { symbol: "NVDA", span: "1D", candles: [] },
+      "/api/markets": [], "/api/watchlist": [], "/api/accounts": acctView, "/api/real/trades": realView, "/api/symbol/NVDA": symbolView, "/api/chart/NVDA": { symbol: "NVDA", span: "1D", candles: [] },
+      "/api/symbol/CLSD": symbolView, "/api/chart/CLSD": { symbol: "CLSD", span: "1D", candles: [] },
     }).fn);
   });
 
-  test("Holdings, Performance, Calendar and Tax-loss sit side by side, and the tiles come from your accounts", async () => {
+  test("Trades and Holdings sit beside Performance, Calendar and Tax-loss; the tiles come from the accounts shown", async () => {
     render(<Trade live={live()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
     const panes = screen.getByRole("group", { name: "List" });
-    expect(within(panes).getAllByRole("button").map((b) => b.textContent)).toEqual(["Holdings", "Performance", "Calendar", "Tax-loss"]);
-    expect(await screen.findByText("1 account")).toBeInTheDocument();
-    expect(screen.getByText("Buying power")).toBeInTheDocument();
+    expect(within(panes).getAllByRole("button").map((b) => b.textContent)).toEqual(["Trades", "Holdings", "Performance", "Calendar", "Tax-loss"]);
+    expect(await screen.findByText("1 account")).toBeInTheDocument(); // your Day account only, by default
   });
 
-  test("the account filter narrows the holdings to day-trading or regular accounts", async () => {
+  test("closed real trades show with a Closed status, and the Status filter hides them", async () => {
     render(<Trade live={live()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
+    const list = await screen.findByRole("region", { name: "Trades" });
+    expect(await within(list).findByText("CLSD")).toBeInTheDocument();
+    expect(within(list).getByText("Closed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Status" }));
+    fireEvent.click(screen.getByRole("option", { name: "Open" }).querySelector("button")!);
+    expect(within(screen.getByRole("region", { name: "Trades" })).queryByText("CLSD")).not.toBeInTheDocument();
+  });
+
+  test("the accounts shown default to your Day accounts, and the picker adds others and remembers the choice", async () => {
+    render(<Trade live={live()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Holdings" }));
     const list = await screen.findByRole("region", { name: "Holdings" });
-    await within(list).findByText("NVDA");
-    fireEvent.click(screen.getByRole("button", { name: "Day trading" }));
-    expect(await within(screen.getByRole("region", { name: "Holdings" })).findByText("No holdings match these filters.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Regular" }));
+    expect(await within(list).findByText("No holdings in these accounts.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Accounts" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /IRA/ }));
     expect(await within(screen.getByRole("region", { name: "Holdings" })).findByText("NVDA")).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("mytrader.realAccounts") ?? "[]").sort()).toEqual(["••4821", "••9999"]);
   });
 
   test("a holding's facts include the account it sits in", async () => {
+    localStorage.setItem("mytrader.realAccounts", JSON.stringify(["••4821"]));
     render(<Trade live={live()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
     const facts = await screen.findByRole("region", { name: "Facts" });
-    expect(facts).toHaveTextContent("••4821");
+    expect(facts).toHaveTextContent("IRA");
+    expect(screen.getByRole("region", { name: "Your position" })).toHaveTextContent("IRA"); // the holding shows compactly at the top
   });
 });
 
@@ -210,8 +294,8 @@ describe("Real accounts", () => {
     render(<Trade live={live()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Real accounts" }));
     expect(screen.getAllByText(/read only. Nothing here places a real order/i).length).toBeGreaterThan(0);
-    const list = screen.getByRole("region", { name: "Holdings" });
-    expect(within(list).getByText("NVDA")).toBeInTheDocument();
+    const list = await screen.findByRole("region", { name: "Trades" });
+    expect(await within(list).findByText("NVDA")).toBeInTheDocument();
   });
 });
 
@@ -231,17 +315,20 @@ test("the first trade is opened for you, so the details are never empty", async 
 });
 
 describe("Watchlist and long-term", () => {
-  test("Watchlist sits beside Suggestions and lists your watched stocks", async () => {
+  test("Watchlist is a button beside the search; it lists your watched stocks and opens one in the details", async () => {
     vi.stubGlobal("fetch", stubFetch({
       "/api/morning": morning, "/api/paper": paper, "/api/autopilot": autopilot, "/api/longterm": { as_of: "x", stocks: [], etfs: [], screened: 0, note: "" },
       "/api/markets": [], "/api/watchlist": ["WATC", "ZZZ"], "/api/symbol/WATC": symbolView, "/api/chart/WATC": { symbol: "WATC", span: "1D", candles: [] },
     }).fn);
     render(<Trade live={live()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Manual practice" }));
-    fireEvent.click(screen.getByRole("button", { name: "Watchlist" }));
-    const list = await screen.findByRole("region", { name: "Watchlist" });
-    expect(within(list).getByText("WATC")).toBeInTheDocument();
+    await screen.findByText("OPEN1");
+    expect(screen.queryByRole("button", { name: "Watchlist" })).toBeNull(); // not a list tab any more
+    fireEvent.click(await screen.findByRole("button", { name: /Watchlist/ }));
+    const list = await screen.findByRole("listbox", { name: "Watchlist" });
     expect(within(list).getByText("ZZZ")).toBeInTheDocument();
+    fireEvent.click(within(list).getByText("WATC"));
+    expect(screen.queryByRole("listbox", { name: "Watchlist" })).toBeNull(); // closes on choosing
+    expect(await screen.findByLabelText("WATC details")).toBeInTheDocument();
   });
 
   test("Long-term is a button in Suggestions that jumps to that section", async () => {

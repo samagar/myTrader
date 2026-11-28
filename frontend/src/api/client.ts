@@ -66,12 +66,12 @@ export function useLoad<T>(path: string): [Loaded<T>, (data: T) => void] {
 }
 
 /** Fetch now and again every `ms`; keeps the last good answer when a refresh fails. */
-export function usePoll<T>(path: string, ms: number): T | null {
+export function usePoll<T>(path: string | null, ms: number): T | null {
   const [data, setData] = useState<T | null>(null);
   useEffect(() => {
     let current = true;
     // a hidden tab does not poll; it catches up as soon as it is shown again
-    const load = () => (document.hidden ? Promise.resolve() : getJson<T>(path).then((d) => current && setData(d), () => {}));
+    const load = () => (document.hidden || path === null ? Promise.resolve() : getJson<T>(path).then((d) => current && setData(d), () => {}));
     load();
     const timer = setInterval(load, ms);
     document.addEventListener("visibilitychange", load);

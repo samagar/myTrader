@@ -18,11 +18,11 @@ from zoneinfo import ZoneInfo
 
 import httpx2
 
-from mytrader.models import AccountSnapshot, Position
+from mytrader.models import AccountSnapshot, ClosedTrade, Position
 from mytrader.providers.base import AuthExpired, ProviderError
 
 ALLOWED_TOOLS: frozenset[str] = frozenset(
-    {"get_accounts", "get_portfolio", "get_equity_positions", "get_realized_pnl"}
+    {"get_accounts", "get_portfolio", "get_equity_positions", "get_realized_pnl", "get_pnl_trade_history"}
 )
 MARKET_TIMEZONE = "America/New_York"
 MARKET_ZONE = ZoneInfo(MARKET_TIMEZONE)
@@ -257,6 +257,35 @@ class RobinhoodMcpProvider:
                 )
                 out[account] = _realized_for_day(body["data"], day)
         return out
+
+    async def get_closed_trades(self, span: str = "3month") -> list[ClosedTrade]:
+        """Closing trades with their realized gain, newest first. `span` is week, month, 3month, ytd or all."""
+        out: list[ClosedTrade] = []
+        async with self._connected():
+            for account in await self._account_numbers():
+                args = {"account_number": account, "span": span}
+                cursors: set[str] = set()
+                for _ in range(self._max_pages):
+                    data = (await self._call("get_pnl_trade_history", args))["data"]
+                    for t in data["trades"]:
+                        side = str(t["side"]).lower()
+                        if side not in ("buy", "sell"):
+                            continue  # not a plain stock trade
+                        out.append(ClosedTrade(
+                            account_id=account, symbol=t["symbol"], side=side,
+                            qty=abs(_decimal(t["quantity"], "quantity")), price=_decimal(t["price"], "price"),
+                            realized=_decimal(t["realized_gain"], "realized_gain"), ts=_timestamp(t["timestamp"]),
+                        ))
+                    cursor = data.get("next_cursor")
+                    if not cursor:
+                        break
+                    if not isinstance(cursor, str) or cursor in cursors:
+                        raise ProviderError("Robinhood trade history pagination repeated a page")
+                    cursors.add(cursor)
+                    args = {"account_number": account, "span": span, "cursor": cursor}
+                else:
+                    raise ProviderError("Robinhood trade history exceeded the page limit")
+        return sorted(out, key=lambda t: t.ts, reverse=True)
 
     async def get_realized_pnl(self, day: date) -> Decimal:
         by_account = await self.get_realized_by_account(day)

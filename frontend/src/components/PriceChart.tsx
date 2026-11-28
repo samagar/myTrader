@@ -46,7 +46,7 @@ export function PriceChart({ symbol, levels, swing = false }: { symbol: string; 
       if (cancelled || !box.current) return;
       try {
         chart = lw.createChart(el, {
-          height: 320,
+          height: Math.round(Math.max(220, Math.min(320, window.innerHeight * 0.33))),
           layout: { background: { color: css("--card", "#fff") }, textColor: css("--muted", "#777"), fontFamily: "inherit" },
           grid: { vertLines: { color: css("--border", "#eee") }, horzLines: { color: css("--border", "#eee") } },
           rightPriceScale: { borderColor: css("--border", "#eee") },

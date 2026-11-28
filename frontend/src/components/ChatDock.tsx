@@ -6,8 +6,6 @@ interface Turn { role: "user" | "assistant" | "notice"; content: string; saved?:
 
 const STARTERS: Record<string, string[]> = {
   trade: ["Which of today's ideas looks strongest?", "Review my open practice trades", "What would make a day trade fail?"],
-  booked: ["How are my trades doing today?", "What should I take from my closed trades?"],
-  portfolio: ["Am I too concentrated?", "What should I watch in my positions?"],
   learn: ["What have my practice trades taught me?", "Explain RSI simply", "Record a learning: wait for the first 15 minutes"],
   settings: ["How should I set my loss limit?", "Explain the 0.5% sizing rule"],
 };

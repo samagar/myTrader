@@ -4,10 +4,13 @@ A strategy only ever holds Autopilot back: it can switch day trades off or shrin
 loosen a rule. Each day's plan records the strategy it ran under, so results can be told apart later."""
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal
+import json
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import Engine, String, select
+from sqlalchemy import DateTime, Engine, Integer, String, Text, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from mytrader.db import Base, session_scope
@@ -42,6 +45,114 @@ class ScheduleRow(Base):
 
     key: Mapped[str] = mapped_column(String, primary_key=True)  # "default", "mon".."fri", or a date
     strategy: Mapped[str] = mapped_column(String)
+
+
+CUSTOM_PREFIX = "custom-"
+
+
+class CustomRow(Base):
+    """A strategy you wrote yourself, kept with Sonnet's review of it."""
+    __tablename__ = "autopilot_custom_strategy"
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    name: Mapped[str] = mapped_column(String(60))
+    description: Mapped[str] = mapped_column(Text)
+    styles: Mapped[str] = mapped_column(String(12))
+    risk_factor: Mapped[str] = mapped_column(String(8))
+    max_new_trades: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_position_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+def validate_draft(d: dict) -> dict:
+    """The strategy as it will be kept, or ValueError saying what is wrong. A strategy can only hold Autopilot
+    back (fewer styles, less risk, fewer trades, smaller positions), never loosen a rule."""
+    name = " ".join(str(d.get("name", "")).split())
+    if not 2 <= len(name) <= 40:
+        raise ValueError("Give it a name of 2 to 40 characters.")
+    description = " ".join(str(d.get("description", "")).split())
+    if not 20 <= len(description) <= 600:
+        raise ValueError("Describe how it should trade in 20 to 600 characters.")
+    styles = [x for x in ("day", "swing") if x in (d.get("styles") or [])]
+    if not styles:
+        raise ValueError("Pick day trades, swing trades, or both.")
+    try:
+        factor = Decimal(str(d.get("risk_factor", "1")))
+    except InvalidOperation:
+        raise ValueError("Risk must be a number.") from None
+    if not Decimal("0.25") <= factor <= 1:
+        raise ValueError("Risk can be 25% to 100% of the usual.")
+    out: dict = {"name": name, "description": description, "styles": styles, "risk_factor": factor, "max_new_trades": None, "max_position_pct": None}
+    for key, lo, hi, label in (("max_new_trades", 1, 8, "New trades a day"), ("max_position_pct", 5, 35, "Position size")):
+        v = d.get(key)
+        if v in (None, ""):
+            continue
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"{label} must be a whole number.") from None
+        if not lo <= n <= hi:
+            raise ValueError(f"{label} can be {lo} to {hi}.")
+        out[key] = n
+    return out
+
+
+def _spec(row: CustomRow) -> dict:
+    spec: dict = {"name": row.name, "note": row.description, "styles": tuple(row.styles.split(",")), "custom": True, "review": row.review}
+    factor = Decimal(row.risk_factor)
+    if factor < 1:
+        spec["risk_factor"] = factor
+    if row.max_new_trades is not None:
+        spec["max_new_trades"] = row.max_new_trades
+    if row.max_position_pct is not None:
+        spec["max_position_pct"] = row.max_position_pct
+    return spec
+
+
+class CustomStrategies:
+    """Strategies you wrote. They join the built-in ones, so the schedule and Autopilot treat them alike."""
+
+    def __init__(self, engine: Engine, clock: Callable[[], datetime]) -> None:
+        self._engine, self._clock = engine, clock
+        Base.metadata.create_all(engine, tables=[CustomRow.__table__])
+        self.load()
+
+    def load(self) -> None:
+        for k in [k for k in STRATEGIES if k.startswith(CUSTOM_PREFIX)]:
+            del STRATEGIES[k]
+        with session_scope(self._engine) as s:
+            for row in s.scalars(select(CustomRow).order_by(CustomRow.created_at)):
+                STRATEGIES[row.id] = _spec(row)
+
+    def create(self, draft: dict, review: str) -> str:
+        clean = validate_draft(draft)
+        with session_scope(self._engine) as s:
+            taken = {r.id for r in s.scalars(select(CustomRow))}
+            names = {r.name.lower() for r in s.scalars(select(CustomRow))} | {v["name"].lower() for k, v in STRATEGIES.items() if not k.startswith(CUSTOM_PREFIX)}
+            if clean["name"].lower() in names:
+                raise ValueError("A strategy with that name already exists.")
+            n = 1
+            while f"{CUSTOM_PREFIX}{n}" in taken:
+                n += 1
+            sid = f"{CUSTOM_PREFIX}{n}"
+            s.add(CustomRow(id=sid, name=clean["name"], description=clean["description"], styles=",".join(clean["styles"]),
+                            risk_factor=str(clean["risk_factor"]), max_new_trades=clean["max_new_trades"],
+                            max_position_pct=clean["max_position_pct"], review=" ".join(str(review).split())[:1200],
+                            created_at=self._clock().astimezone(timezone.utc)))
+        self.load()
+        return sid
+
+    def delete(self, sid: str) -> bool:
+        if not sid.startswith(CUSTOM_PREFIX):
+            return False
+        with session_scope(self._engine) as s:
+            row = s.get(CustomRow, sid)
+            if row is None:
+                return False
+            s.delete(row)
+        self.load()
+        return True
 
 
 def tighten(rules: dict, strategy: str) -> dict:
@@ -148,12 +259,68 @@ def stats(rows: list[dict]) -> dict:
     }
 
 
-def describe(book: StrategyBook, closed: list[dict], days: list[dict], today: date) -> dict:
-    """Everything the Strategy page needs: each strategy with its record, and the schedule."""
+SPAN_DAYS = {"today": 0, "week": 6, "month": 29}
+
+
+def _closed_on(r: dict) -> date | None:
+    at = r.get("closed_at")
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at)
+        except ValueError:
+            return None
+    if not isinstance(at, datetime):
+        return None
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("America/New_York")).date()
+
+
+def describe(book: StrategyBook, closed: list[dict], days: list[dict], today: date, span: str = "all") -> dict:
+    """Everything the Strategy page needs: each strategy with its record, and the schedule.
+    `span` (today, week, month or all) limits the records to trades that closed in that window."""
     owner = trade_strategies(days)
+    if span in SPAN_DAYS:
+        first = today - timedelta(days=SPAN_DAYS[span])
+        closed = [r for r in closed if (d := _closed_on(r)) is not None and d >= first]
     sched = book.view(today)
     items = []
     for sid, spec in STRATEGIES.items():
         mine = [r for r in closed if owner.get(r["id"], DEFAULT) == sid]
-        items.append({"id": sid, "name": spec["name"], "note": spec["note"], "active_today": sid == sched["today"], **{"stats": stats(mine)}})
+        items.append({"id": sid, "name": spec["name"], "note": spec["note"], "active_today": sid == sched["today"], "custom": bool(spec.get("custom")),
+                      "review": spec.get("review"), "styles": list(spec["styles"]), "stats": stats(mine),
+                      "limits": {"risk_factor": spec.get("risk_factor"), "max_new_trades": spec.get("max_new_trades"), "max_position_pct": spec.get("max_position_pct")}})
     return {"strategies": items, "schedule": sched}
+
+
+class RunRow(Base):
+    """One "run now" of a strategy on the practice account, kept with its summary of the orders placed."""
+    __tablename__ = "strategy_run"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    strategy: Mapped[str] = mapped_column(String(24))
+    payload: Mapped[str] = mapped_column(Text)
+
+
+class RunBook:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        Base.metadata.create_all(engine, tables=[RunRow.__table__])
+
+    def add(self, run: dict) -> dict:
+        ran = run["ran_at"].astimezone(timezone.utc)
+        with session_scope(self._engine) as s:
+            row = RunRow(ran_at=ran, strategy=run["strategy"], payload=json.dumps({k: v for k, v in run.items() if k != "ran_at"}, default=str))
+            s.add(row)
+            s.flush()
+            return {**run, "id": row.id}
+
+    def recent(self, strategy: str | None = None, limit: int = 10) -> list[dict]:
+        with session_scope(self._engine) as s:
+            q = select(RunRow).order_by(RunRow.id.desc()).limit(limit)
+            if strategy:
+                q = q.where(RunRow.strategy == strategy)
+            out = []
+            for r in s.scalars(q):
+                made = r.ran_at if r.ran_at.tzinfo else r.ran_at.replace(tzinfo=timezone.utc)
+                out.append({**json.loads(r.payload), "id": r.id, "ran_at": made})
+            return out

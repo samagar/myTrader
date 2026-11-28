@@ -72,11 +72,12 @@ export function PracticeButton({ symbol, side, style, stop, target, source, setu
         <div className="shares-row">
           <label className="lbl tr-cap" htmlFor={`shares-${symbol}`}>Shares</label>
           <input id={`shares-${symbol}`} type="number" min={1} step={1} inputMode="numeric" value={shares} onChange={(e) => setTyped(e.target.value)} />
-          <span className="lbl">{suggested > 0 ? `Suggested ${suggested} (risks ${pct}% at the stop)` : "Enter a share count"}{valid && count > 0 ? ` · about $${cost.toFixed(0)} in, risking $${risk.toFixed(0)}` : ""}</span>
+          <button type="button" className="btn btn-sm btn-primary" onClick={go} disabled={busy || !valid} title={existing.length ? "Adds a separate practice trade in the same stock. Pretend money, live price." : "Pretend money, live price"}>{busy ? "Filling…" : label}</button>
+          <span className="lbl shares-note">{suggested > 0 ? `Suggested ${suggested}` : "Enter a share count"}{valid && count > 0 ? ` · $${cost.toFixed(0)} in · risk $${risk.toFixed(0)}` : ""}</span>
         </div>
       )}
-      <button type="button" className={compact && !existing.length ? "primary" : undefined} onClick={go} disabled={busy || !valid} title={existing.length ? "Adds a separate practice trade in the same stock" : "Pretend money, live price"}>{busy ? "Filling…" : label}</button>
-      {!compact && <span className="lbl"> Pretend money, live price</span>}
+      {!askShares && <button type="button" className={compact && !existing.length ? "primary" : undefined} onClick={go} disabled={busy || !valid} title={existing.length ? "Adds a separate practice trade in the same stock" : "Pretend money, live price"}>{busy ? "Filling…" : label}</button>}
+      {!compact && !askShares && <span className="lbl"> Pretend money, live price</span>}
       {message && <p className={`note ${message.ok ? "up" : "down"}`} role="status">{message.text}</p>}
     </div>
   );
