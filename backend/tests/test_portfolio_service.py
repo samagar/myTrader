@@ -1809,3 +1809,15 @@ async def test_an_ignored_symbol_in_yesterdays_close_leaves_todays_pnl_complete(
     view = await service.sync()
     assert view.day_pnl is not None and view.day_pnl_complete and view.unpriced_symbols == []
     assert "ZYNE^" not in service._prior_symbols(FRI_10AM_ET.date())
+
+
+def test_closed_day_lots_keep_the_last_sessions_move_not_the_gain_since_purchase():
+    from mytrader.portfolio.service import PositionLot, _closed_day_rows
+
+    fresh = PositionView("AAPL", D("2"), D("200"), D("100"), None, None, ["a"], "alpaca",
+                         [PositionLot("a", D("2"), D("200"), D("90"), D("90"))])  # gain since purchase
+    last = PositionView("AAPL", D("2"), D("200"), D("100"), D("4"), D("90"), ["a"], "alpaca",
+                        [PositionLot("a", D("2"), D("200"), D("90"), D("90"))])  # an older, wrong lot figure
+    row = _closed_day_rows([fresh], [last])[0]
+    assert row.day_pnl == D("4") and row.by_account[0].day_pnl == D("4")
+    assert _closed_day_rows([fresh], [])[0].by_account[0].day_pnl is None

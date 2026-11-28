@@ -1,6 +1,7 @@
 import { ChatDock } from "./ChatDock";
 import { ChatFocusProvider } from "./ChatFocus";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Levels } from "./PriceChart";
 import { useNewsBadge } from "../lib/useNewsBadge";
 import type { LiveState } from "../api/types";
 import { Learn } from "../pages/Learn";
@@ -10,6 +11,7 @@ import { Trade } from "../pages/Trade";
 import { useTheme } from "../lib/theme";
 import { AccountsModal } from "./AccountsModal";
 import { Clock } from "./Clock";
+import { MAX_WINDOWS, TickerWindows, type TickerWindow } from "./TickerWindows";
 import { GuardBar } from "./GuardBar";
 import { HealthMenu } from "./HealthMenu";
 import { MarketBar } from "./MarketBar";
@@ -53,12 +55,12 @@ function Banners({ live }: { live: LiveState }) {
   );
 }
 
-function Page({ tab, live, moversOpen, onMovers, open }: { tab: TabId; live: LiveState; moversOpen: boolean; onMovers: () => void; open: { symbol: string; n: number } | null }) {
-  if (tab === "trade") return <Trade live={live} moversOpen={moversOpen} onMovers={onMovers} open={open} />;
+function Page({ tab, live, moversOpen, onMovers, open, onPopOut, popped }: { tab: TabId; live: LiveState; moversOpen: boolean; onMovers: () => void; open: { symbol: string; n: number } | null; onPopOut: (s: string, l?: Levels, swing?: boolean) => void; popped: string[] }) {
+  if (tab === "trade") return <Trade live={live} moversOpen={moversOpen} onMovers={onMovers} open={open} onPopOut={onPopOut} popped={popped} />;
   if (tab === "strategy") return <Strategy />;
   if (tab === "news") return <News />;
   if (tab === "learn") return <Learn />;
-  return <Trade live={live} moversOpen={moversOpen} onMovers={onMovers} open={open} />;
+  return <Trade live={live} moversOpen={moversOpen} onMovers={onMovers} open={open} onPopOut={onPopOut} popped={popped} />;
 }
 
 export function AppShell({ live }: { live: LiveState }) {
@@ -67,6 +69,14 @@ export function AppShell({ live }: { live: LiveState }) {
   const [movers, setMovers] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const badge = useNewsBadge();
+  const [windows, setWindows] = useState<TickerWindow[]>([]);
+  const nextWin = useRef(1);
+  const popOut = (symbol: string, levels?: Levels, swing?: boolean) => setWindows((ws) => {
+    const n = ws.length;
+    if (ws.some((w) => w.symbol === symbol)) return ws.map((w) => (w.symbol === symbol ? { ...w, minimized: false } : w));
+    if (n >= MAX_WINDOWS) return ws;
+    return [...ws, { id: nextWin.current++, symbol, levels, swing, minimized: false, x: Math.max(8, window.innerWidth - 520 - n * 28), y: 90 + n * 28 }];
+  });
   const [open, setOpen] = useState<{ symbol: string; n: number } | null>(null); // a mover picked: Trade shows it in its details
 
   useEffect(() => {
@@ -118,10 +128,11 @@ export function AppShell({ live }: { live: LiveState }) {
       <MarketBar />
       <Banners live={live} />
       <div className="with-drawer">
-        <div className="main-col"><Page tab={tab} live={live} moversOpen={movers} onMovers={() => setMovers((m) => !m)} open={open} /></div>
+        <div className="main-col"><Page tab={tab} live={live} moversOpen={movers} onMovers={() => setMovers((m) => !m)} open={open} onPopOut={popOut} popped={windows.map((w) => w.symbol)} /></div>
         {movers && <MoversDrawer inPlay={live.in_play} onOpen={(s) => { setOpen((o) => ({ symbol: s, n: (o?.n ?? 0) + 1 })); if (tab !== "trade") { window.location.hash = "trade"; setTab("trade"); } }} onClose={() => setMovers(false)} />}
       </div>
       {accountsOpen && <AccountsModal onClose={() => setAccountsOpen(false)} />}
+      <TickerWindows windows={windows} live={live} onChange={setWindows} onClose={(id) => setWindows((ws) => ws.filter((w) => w.id !== id))} />
       <ChatDock tab={tab} symbol={focus} />
     </div>
       )}

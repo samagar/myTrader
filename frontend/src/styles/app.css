@@ -1570,3 +1570,36 @@ html { scrollbar-gutter: stable; }
 .clock .lbl { color: rgba(255,255,255,.75); }
 .clock b { font-weight: 700; }
 @media (max-width: 900px) { .clock .lbl, .clock > span:first-child { display: none; } }
+
+/* pop-out ticker windows */
+.tr-topline { display: flex; align-items: flex-start; gap: 8px; }
+.tr-topline .pos-strip { flex: 1 1 auto; min-width: 0; margin: 0; }
+.tr-topline .tr-expand { flex: 0 0 auto; margin-left: auto; }
+.tr-expand { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: color-mix(in srgb, var(--raised) 80%, transparent); color: inherit; cursor: pointer; }
+.tr-expand:hover { border-color: var(--accent, #6d5ef0); }
+.tk-window { position: fixed; width: min(676px, calc(100vw - 16px)); height: min(640px, calc(100vh - 110px)); min-width: 380px; min-height: 260px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); resize: both; display: flex; flex-direction: column; padding: 0; overflow: auto; overscroll-behavior: contain; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--border) 60%, #fff 40%); box-shadow: 0 18px 48px rgba(0,0,0,.35); }
+.tk-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: grab; touch-action: none; user-select: none; border-bottom: 1px solid var(--border); flex: 0 0 auto; position: sticky; top: 0; z-index: 2; background: var(--card); }
+.tk-head:active { cursor: grabbing; }
+.tk-head b { font-size: 16px; }
+.tk-head .lbl { flex: 1; }
+.tk-body { flex: 1 0 auto; overflow: visible; padding: 8px; display: grid; gap: 8px; align-content: start; }
+.tk-tray { position: fixed; left: 12px; bottom: 12px; z-index: 42; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: calc(100vw - 90px); padding: 6px 10px; border-radius: 999px; background: color-mix(in srgb, var(--card) 88%, transparent); backdrop-filter: blur(10px); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.tk-chip { display: inline-flex; border-radius: 999px; background: var(--raised); border: 1px solid var(--border); overflow: hidden; }
+.tk-chip button { background: transparent; border: 0; padding: 5px 12px; font-weight: 700; color: inherit; cursor: pointer; }
+.tk-chip button + button { padding: 5px 10px 5px 4px; font-weight: 400; opacity: .7; }
+@media (max-width: 700px) { .tk-window { left: 8px !important; right: 8px; width: auto; min-width: 0; resize: none; } }
+
+/* the details pane: a soft, light frame */
+.tr-details { padding: 12px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--border) 55%, #fff 45%); background: color-mix(in srgb, var(--card) 55%, transparent); box-shadow: 0 1px 0 rgba(255,255,255,.5) inset, 0 8px 28px rgba(60,60,120,.08); }
+
+/* a modal scrolls on its own: the page behind it stays put */
+.modal-back, .modal { overscroll-behavior: contain; }
+body:has(.modal-back) { overflow: hidden; }
+
+/* ticker windows stand clear of the page: a visible edge and a deeper shadow */
+.tk-window { border: 1.5px solid color-mix(in srgb, var(--accent, #6d5ef0) 45%, var(--border)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent, #6d5ef0) 12%, transparent), 0 22px 60px rgba(10, 14, 40, .45), 0 4px 14px rgba(10, 14, 40, .25); }
+.tk-window:focus-within, .tk-window:hover { border-color: color-mix(in srgb, var(--accent, #6d5ef0) 70%, var(--border)); }
+
+/* ticker windows float: layered, deeper shadow (the shared light-theme .card rule is more specific, so this wins with !important) */
+.tk-window.card, :root[data-theme="light"] .tk-window.card, :root:not([data-theme="dark"]) .tk-window.card { box-shadow: 0 2px 4px rgba(15, 20, 50, .12), 0 12px 24px -4px rgba(15, 20, 50, .28), 0 32px 72px -8px rgba(15, 20, 50, .45), 0 0 0 1px color-mix(in srgb, var(--accent, #6d5ef0) 22%, transparent) !important; }
+:root[data-theme="dark"] .tk-window.card { box-shadow: 0 2px 4px rgba(0, 0, 0, .4), 0 14px 30px -4px rgba(0, 0, 0, .6), 0 36px 80px -8px rgba(0, 0, 0, .75), 0 0 0 1px color-mix(in srgb, var(--accent, #6d5ef0) 30%, transparent) !important; }

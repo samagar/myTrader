@@ -10,17 +10,18 @@ const num = (v: string | null, d = 2) => (v === null ? "—" : Number(v).toFixed
 
 /** Everything about one stock, laid out to be read at a glance: the chart with the trade's levels, the
  *  technicals and headlines side by side, and whatever actions the caller wants for this mode. */
-export function SymbolDetails({ symbol, levels, swing, actions, onChange }: {
+export function SymbolDetails({ symbol, levels, swing, actions, onChange, chatFocus = true }: {
   symbol: string;
   levels?: Levels;
   swing?: boolean;
   actions?: (analysis: MorningEntry | null) => ReactNode;
   onChange: () => void;
+  chatFocus?: boolean; // a pop-out window does not take over what the chat is about
 }) {
   const [view, setView] = useState<SymbolView | "missing" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const check = useLiveCheck(symbol);
-  useChatFocus(symbol);
+  useChatFocus(chatFocus ? symbol : null);
   useEffect(() => {
     let live = true;
     setView(null);
