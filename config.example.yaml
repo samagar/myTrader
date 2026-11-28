@@ -1,0 +1,23 @@
+# Copy to config.yaml (git-ignored) to override defaults.
+goals:
+  daily_pct: 2
+  weekly_pct: 10
+  monthly_pct: 40
+risk:
+  daily_loss_limit_pct: 1
+  pdt_warn_equity: 27500
+alerts:
+  max_per_hour: 6
+  cooldown_minutes: 30
+ai:
+  monthly_budget_usd: 20
+  warn_pct: 80
+  pause_pct: 100
+market:
+  stale_after_seconds: 60
+  history_feed: sip  # sip or iex
+server:
+  host: 127.0.0.1
+  port: 8000
+robinhood:
+  callback_port: 53682

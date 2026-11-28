@@ -5,3 +5,7 @@ __pycache__/
 node_modules/
 data/
 *.sqlite
+config.yaml
+*.db
+*.egg-info/
+dist/

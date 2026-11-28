@@ -1,0 +1,50 @@
+{
+  "TESTACCT02": {
+    "content": [],
+    "is_error": false,
+    "result_type": "synthetic",
+    "structured_content": {
+      "data": {
+        "account_number": "TESTACCT02",
+        "data_points": [
+          {
+            "end_time": "2001-02-03T23:59:59Z",
+            "number_of_trades": 1,
+            "rate_of_realized_gain": null,
+            "realized_gain": null,
+            "start_time": "2001-02-03T00:00:00Z"
+          }
+        ],
+        "display_currency": "USD",
+        "total_rate_of_return": "0.0100",
+        "total_returns": "-2.04",
+        "window": "custom"
+      },
+      "guide": "Synthetic fixture; every value here is invented."
+    }
+  },
+  "TESTACCT01": {
+    "content": [],
+    "is_error": false,
+    "result_type": "synthetic",
+    "structured_content": {
+      "data": {
+        "account_number": "TESTACCT01",
+        "data_points": [
+          {
+            "end_time": "2001-02-03T23:59:59Z",
+            "number_of_trades": 1,
+            "rate_of_realized_gain": null,
+            "realized_gain": null,
+            "start_time": "2001-02-03T00:00:00Z"
+          }
+        ],
+        "display_currency": "USD",
+        "total_rate_of_return": "0.0100",
+        "total_returns": "12.34",
+        "window": "custom"
+      },
+      "guide": "Synthetic fixture; every value here is invented."
+    }
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "TESTACCT02": {
+    "content": [],
+    "is_error": false,
+    "result_type": "synthetic",
+    "structured_content": {
+      "data": {
+        "positions": [
+          {
+            "average_buy_price": "98.7500",
+            "intraday_quantity": "0.0000",
+            "quantity": "2.5000",
+            "shares_available_for_sells": "2.5000",
+            "shares_held_for_asset_transfer": "0.0000",
+            "shares_held_for_options_events": "0.0000",
+            "shares_held_for_sells": "0.0000",
+            "shares_held_for_stock_grants": "0.0000",
+            "shares_pending_from_options_events": "0.0000",
+            "symbol": "ZZQA",
+            "type": "long"
+          },
+          {
+            "average_buy_price": "44.0000",
+            "intraday_quantity": "0.0000",
+            "quantity": "7.0000",
+            "shares_available_for_sells": "7.0000",
+            "shares_held_for_asset_transfer": "0.0000",
+            "shares_held_for_options_events": "0.0000",
+            "shares_held_for_sells": "0.0000",
+            "shares_held_for_stock_grants": "0.0000",
+            "shares_pending_from_options_events": "0.0000",
+            "symbol": "ZZQS",
+            "type": "short"
+          }
+        ]
+      },
+      "guide": "Synthetic fixture; every value here is invented."
+    }
+  },
+  "TESTACCT01": {
+    "content": [],
+    "is_error": false,
+    "result_type": "synthetic",
+    "structured_content": {
+      "data": {
+        "next_cursor": "synthetic-page-2",
+        "positions": [
+          {
+            "average_buy_price": "101.2500",
+            "intraday_quantity": "0.0000",
+            "quantity": "10.0000",
+            "shares_available_for_sells": "10.0000",
+            "shares_held_for_asset_transfer": "0.0000",
+            "shares_held_for_options_events": "0.0000",
+            "shares_held_for_sells": "0.0000",
+            "shares_held_for_stock_grants": "0.0000",
+            "shares_pending_from_options_events": "0.0000",
+            "symbol": "ZZQA",
+            "type": "long"
+          },
+          {
+            "average_buy_price": "55.5000",
+            "intraday_quantity": "0.0000",
+            "quantity": "0.1234",
+            "shares_available_for_sells": "0.1234",
+            "shares_held_for_asset_transfer": "0.0000",
+            "shares_held_for_options_events": "0.0000",
+            "shares_held_for_sells": "0.0000",
+            "shares_held_for_stock_grants": "0.0000",
+            "shares_pending_from_options_events": "0.0000",
+            "symbol": "ZZQB",
+            "type": "long"
+          }
+        ]
+      },
+      "guide": "Synthetic fixture; every value here is invented."
+    }
+  },
+  "TESTACCT01|synthetic-page-2": {
+    "content": [],
+    "is_error": false,
+    "result_type": "synthetic",
+    "structured_content": {
+      "data": {
+        "positions": [
+          {
+            "average_buy_price": "12.0000",
+            "intraday_quantity": "0.0000",
+            "quantity": "3.0000",
+            "shares_available_for_sells": "3.0000",
+            "shares_held_for_asset_transfer": "0.0000",
+            "shares_held_for_options_events": "0.0000",
+            "shares_held_for_sells": "0.0000",
+            "shares_held_for_stock_grants": "0.0000",
+            "shares_pending_from_options_events": "0.0000",
+            "symbol": "ZZQC",
+            "type": "long"
+          }
+        ]
+      },
+      "guide": "Synthetic fixture; every value here is invented."
+    }
+  }
+}

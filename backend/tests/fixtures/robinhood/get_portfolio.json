@@ -1,0 +1,60 @@
+{
+  "TESTACCT02": {
+    "content": [],
+    "is_error": false,
+    "result_type": "synthetic",
+    "structured_content": {
+      "data": {
+        "buying_power": {
+          "buying_power": "4400.10",
+          "display_currency": "USD",
+          "unleveraged_buying_power": "2200.05"
+        },
+        "cash": "2200.05",
+        "crypto_buying_power": {
+          "buying_power": "0.00"
+        },
+        "crypto_value": "0.00",
+        "currency": "USD",
+        "equity_value": "18000.15",
+        "event_contracts_value": "0.00",
+        "fixed_income_value": "0.00",
+        "futures_value": "0.00",
+        "mutual_funds_value": "0.00",
+        "options_value": "0.00",
+        "pending_deposits": "0.00",
+        "total_value": "20200.20"
+      },
+      "guide": "Synthetic fixture; every value here is invented."
+    }
+  },
+  "TESTACCT01": {
+    "content": [],
+    "is_error": false,
+    "result_type": "synthetic",
+    "structured_content": {
+      "data": {
+        "buying_power": {
+          "buying_power": "2200.10",
+          "display_currency": "USD",
+          "unleveraged_buying_power": "1100.05"
+        },
+        "cash": "1100.05",
+        "crypto_buying_power": {
+          "buying_power": "0.00"
+        },
+        "crypto_value": "0.00",
+        "currency": "USD",
+        "equity_value": "9000.05",
+        "event_contracts_value": "0.00",
+        "fixed_income_value": "0.00",
+        "futures_value": "0.00",
+        "mutual_funds_value": "0.00",
+        "options_value": "0.00",
+        "pending_deposits": "0.00",
+        "total_value": "10100.10"
+      },
+      "guide": "Synthetic fixture; every value here is invented."
+    }
+  }
+}
