@@ -19,10 +19,10 @@ myTrader is a local dashboard: a Python backend (FastAPI, port 8000) and a React
 ```bash
 git clone https://github.com/samagar/myTrader.git
 cd myTrader
-git checkout phase-2-signals      # the branch with the latest work
+# main has the latest released work (v0.1.0). Check out a feature branch if you are continuing one.
 ```
 
-**Keep the folder outside `~/Documents`, `~/Desktop` and iCloud-synced folders.** macOS blocks background jobs from reading Documents, and iCloud would sync your `.env` and database off the machine. `~/Developer/myTrader` is a good place.
+**Keep the folder outside `~/Documents`, `~/Desktop` and iCloud-synced folders if you can** (the project can also live in Documents if you grant Full Disk Access, see section 10). macOS blocks background jobs from reading Documents, and iCloud would sync your `.env` and database off the machine. `~/Developer/myTrader` is a good place.
 
 ## 3. Install
 
@@ -97,7 +97,7 @@ These are git-ignored on purpose. Recreate or copy them when you move machines:
 
 ## 9. Safety, in short
 
-- The code can call exactly four Robinhood read tools and refuses everything else. The token itself is **not** read-only at Robinhood, so keep the Robinhood agentic account at $0, turn on trade approvals in the Robinhood app, and disconnect the app there if the machine is lost.
+- The code can call exactly five Robinhood read tools and refuses everything else. The token itself is **not** read-only at Robinhood, so keep the Robinhood agentic account at $0, turn on trade approvals in the Robinhood app, and disconnect the app there if the machine is lost.
 - Practice is a dummy account kept inside this app. Your Robinhood accounts are real and are only read.
 - The server refuses to start unless it is bound to `127.0.0.1` or `localhost`.
 
@@ -123,7 +123,8 @@ Check it worked with `scripts/launchd.sh status`: the log should show the server
 
 ## 12. Where things are
 
-- `backend/mytrader/` — Python: `api/` (routes), `engine/` (signals, news, morning list), `portfolio/` (positions, accounts, practice), `providers/` (Robinhood, Alpaca, Yahoo).
-- `frontend/src/` — React: `pages/` (Play Trade, Booked trades, Portfolio, Learn, Settings), `components/`, `styles/app.css`.
-- `docs/` — backtest results and design notes.
-- `README.md` — the longer reference for safeguards, signals and backtests.
+- `backend/mytrader/`: Python. `api/` (routes), `engine/` (morning list, signals, Autopilot, post-mortem), `portfolio/` (accounts, positions, practice book), `providers/` (Robinhood, Alpaca, Yahoo, demo).
+- `frontend/src/`: React. `pages/` (Trade, Strategy, Learn, News), `components/`, `styles/app.css`.
+- `docs/`: backtest results, spikes and design notes.
+- `README.md`: what the app does, how Autopilot and the learning loop work, safeguards, known limits and what is next.
+- `CLAUDE.md`: working agreements for Claude Code sessions.

@@ -112,7 +112,7 @@ export function AppShell({ live }: { live: LiveState }) {
         </nav>
         <GuardBar guard={live.guard} />
         <div className="topbar-right">
-          <Clock />
+          <Clock marketOpen={live.status?.market_open} />
           {live.status?.demo && <span className="pill demo">Demo data</span>}
           <button type="button" className="icon-btn theme-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
             {theme === "dark" ? (

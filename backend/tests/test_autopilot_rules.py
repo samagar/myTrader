@@ -26,7 +26,7 @@ def test_rules_have_defaults_and_changes_are_validated_and_logged(tmp_path):
     rb.set("orb_direction", "off")
     assert rb.values()["orb_direction"] is False
     rb.set("day_stall_minutes", "0")  # zero means off for this one
-    for key, value in (("nope", "1"), ("orb_minutes", "2"), ("orb_minutes", "abc"), ("risk_pct", "50"), ("orb_direction", "maybe")):
+    for key, value in (("nope", "1"), ("orb_minutes", "2"), ("orb_minutes", "31"), ("orb_minutes", "abc"), ("risk_pct", "50"), ("orb_direction", "maybe")):
         with pytest.raises(ValueError):
             check(key, value)
     view = rb.view()
@@ -143,3 +143,24 @@ def test_the_rules_can_be_read_and_changed_over_the_api(demo_client):
     assert r.status_code == 200 and r.json()["change"]["to"] == "15min"
     assert next(x for x in r.json()["rules"] if x["key"] == "orb_minutes")["changed"] is True
     assert demo_client.post("/api/autopilot/rules", json={"key": "risk_pct", "value": "50"}).status_code == 422
+
+
+def test_the_opening_range_wait_can_be_switched_off_with_zero():
+    from mytrader.engine.autopilot_rules import check
+
+    assert check("orb_minutes", "0") == D("0")
+    for bad in ("2", "31", "-1"):
+        with pytest.raises(ValueError):
+            check("orb_minutes", bad)
+
+
+@pytest.mark.asyncio
+async def test_with_no_wait_a_day_trade_goes_in_at_the_open_on_sonnets_own_levels(tmp_path):
+    now["t"] = datetime(2026, 11, 12, 14, 20, tzinfo=timezone.utc)
+    ap = orb_build(tmp_path, {}, {"AAA": D("50"), "BBB": D("20")})
+    with_rules(ap, tmp_path, orb_minutes="0")
+    await ap.plan()
+    now["t"] = datetime(2026, 11, 12, 14, 32, tzinfo=timezone.utc)  # 9:32, the first minutes after the open
+    res = await ap.execute()
+    assert res and all(r["ok"] for r in res) and not any(r.get("waiting") for r in res)
+    assert {r["style"] for r in res} >= {"day"}

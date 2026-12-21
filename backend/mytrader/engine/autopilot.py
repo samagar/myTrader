@@ -405,7 +405,8 @@ class Autopilot:
         symbols = sorted({*(t["symbol"] for t in plan["trades"]), *(c["symbol"] for c in plan["closes"] if c["symbol"] in open_by_symbol)})
         prices = await self._prices(symbols) if symbols else {}
         results: list[dict] = []
-        late = self._clock().astimezone(NY).time() >= self._orb_until()  # too late to wait for a range: use Sonnet's levels
+        # too late to wait for a range, or the wait is switched off (orb_minutes 0): use Sonnet's own levels
+        late = self._clock().astimezone(NY).time() >= self._orb_until() or int(self._r()["orb_minutes"]) == 0
         orb: dict[str, dict] = {}
         for c in plan["closes"]:
             row, price = open_by_symbol.get(c["symbol"]), prices.get(c["symbol"])
@@ -418,7 +419,7 @@ class Autopilot:
             if t["style"] == "day" and not late:
                 orb[t["symbol"]] = {"state": "waiting"}
                 results.append({"action": "open", "symbol": t["symbol"], "ok": False, "waiting": True, "style": "day",
-                                "note": "Waiting for the 9:30-9:40 range to break."})
+                                "note": f"Waiting for the 9:30-{self._orb_end():%-I:%M} range to break."})
                 continue
             price = prices.get(t["symbol"])
             gate = self.day_gate()

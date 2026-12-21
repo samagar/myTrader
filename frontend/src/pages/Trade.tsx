@@ -112,6 +112,10 @@ export function groupClosed(rows: PaperRow[], span: Span, now = new Date()): [st
   return [...by.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
 }
 
+/** How many long-term picks the list shows. The pane's "is it still in the list" check must count the same ones,
+ *  or picking one past the check snaps the pane back to the first idea. */
+const LONG_SHOWN = 10;
+
 type Fact = [label: string, value: ReactNode];
 interface Selection { facts: Fact[]; why?: string; levels?: Levels; swing?: boolean; trade?: PaperRow }
 
@@ -244,7 +248,7 @@ export function Trade({ live, moversOpen = false, onMovers, open: openSymbol = n
 
   const visible = mode === "real" ? (pane === "trades" ? [...(status === "Closed" ? [] : heldShown.map((h) => h.symbol)), ...realClosed.flatMap(([, rows]) => rows.map((t) => t.symbol))] : held.map((h) => h.symbol))
     : pane === "trades" ? [...open.map((r) => r.symbol), ...closed.flatMap(([, rows]) => rows.map((r) => r.symbol))]
-    : [...shown.map((i) => i.symbol), ...picks.slice(0, 4).map((p) => p.symbol)];
+    : [...shown.map((i) => i.symbol), ...picks.slice(0, LONG_SHOWN).map((p) => p.symbol)];
   const first = visible[0] ?? null;
   const inList = symbol !== null && visible.includes(symbol);
   useEffect(() => {
@@ -432,7 +436,7 @@ export function Trade({ live, moversOpen = false, onMovers, open: openSymbol = n
       {picks.length > 0 && (
         <>
           <h3 className="tr-day" ref={longRef} id="long-term">Long-term to buy and hold</h3>
-          <ul className="plain">{picks.slice(0, 10).map((p) => (
+          <ul className="plain">{picks.slice(0, LONG_SHOWN).map((p) => (
             <Row key={p.symbol} symbol={p.symbol} selected={symbol === p.symbol} onPick={() => pick(p.symbol)} left={<span className="lbl">{longterm?.etfs.includes(p) ? "ETF" : "Stock"}</span>}
               sub={longSub(p)} right={<span title="Quality score out of 100"><b className="num up">{p.score}</b></span>} />
           ))}</ul>
