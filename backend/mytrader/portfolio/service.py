@@ -479,9 +479,20 @@ def _price(
 
 
 def _closed_day_rows(views: list[PositionView], last: list[PositionView]) -> list[PositionView]:
-    """Fresh rows with the last session's day P&L, on holdings that have not changed since."""
+    """Fresh rows with the last session's day P&L, on holdings that have not changed since.
+
+    A lot's share is the symbol's day P&L split by shares: every share moved from the same close.
+    """
     kept = {(p.symbol, p.qty): p.day_pnl for p in last}
-    return [replace(v, day_pnl=kept.get((v.symbol, v.qty))) for v in views]
+    rows = []
+    for v in views:
+        day = kept.get((v.symbol, v.qty))
+        lots = [
+            replace(l, day_pnl=None if day is None or not v.qty else day * l.qty / v.qty)
+            for l in v.by_account
+        ]
+        rows.append(replace(v, day_pnl=day, by_account=lots))
+    return rows
 
 
 def _first_run_lots(fetched: _Fetched) -> list[_Lot]:

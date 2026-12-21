@@ -17,7 +17,7 @@ CATALOG: dict[str, dict] = {
     "orb_direction": {"label": "Day trades enter only on a range break in the direction Sonnet bet", "kind": "bool", "default": True},
     "gapdown_long_skip": {"label": "Skip long day trades on a stock gapping down while the market gaps down", "kind": "bool", "default": True},
     "gapdown_pct": {"label": "Gap-down size that counts for that rule", "kind": "number", "default": Decimal("2"), "min": Decimal("0.5"), "max": Decimal("10"), "unit": "%"},
-    "orb_minutes": {"label": "Minutes of opening range to wait before a day trade", "kind": "number", "default": Decimal("10"), "min": Decimal("5"), "max": Decimal("30"), "unit": "min"},
+    "orb_minutes": {"label": "Minutes of opening range to wait before a day trade (0 = no wait: day trades go in at the open on Sonnet's own levels)", "kind": "number", "default": Decimal("10"), "min": Decimal("5"), "max": Decimal("30"), "unit": "min", "allow_zero": True},
     "orb_until_minutes": {"label": "Give up on a day trade this long after the open", "kind": "number", "default": Decimal("90"), "min": Decimal("30"), "max": Decimal("240"), "unit": "min"},
     "orb_reward": {"label": "Day trade target as a multiple of its stop distance", "kind": "number", "default": Decimal("1.5"), "min": Decimal("1"), "max": Decimal("4"), "unit": "x"},
     "orb_min_width_pct": {"label": "Skip a range narrower than", "kind": "number", "default": Decimal("0.2"), "min": Decimal("0.05"), "max": Decimal("1"), "unit": "%"},
@@ -74,7 +74,9 @@ def show(key: str, value) -> str:
     spec = CATALOG[key]
     if spec["kind"] == "bool":
         return "on" if value else "off"
-    return f"{value.normalize():f}{spec.get('unit', '')}" if value != 0 else "off"
+    if value == 0:
+        return "no wait" if key == "orb_minutes" else "off"
+    return f"{value.normalize():f}{spec.get('unit', '')}"
 
 
 class RuleBook:

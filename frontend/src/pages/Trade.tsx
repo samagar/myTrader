@@ -112,6 +112,10 @@ export function groupClosed(rows: PaperRow[], span: Span, now = new Date()): [st
   return [...by.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
 }
 
+/** How many long-term picks the list shows. The pane's "is it still in the list" check must count the same ones,
+ *  or picking one past the check snaps the pane back to the first idea. */
+const LONG_SHOWN = 10;
+
 type Fact = [label: string, value: ReactNode];
 interface Selection { facts: Fact[]; why?: string; levels?: Levels; swing?: boolean; trade?: PaperRow }
 
@@ -143,7 +147,7 @@ function useStickyTop(): [React.RefObject<HTMLDivElement>, number] {
   return [ref, top];
 }
 
-export function Trade({ live, moversOpen = false, onMovers, open: openSymbol = null }: { live: LiveState; moversOpen?: boolean; onMovers?: () => void; open?: { symbol: string; n: number } | null }) {
+export function Trade({ live, moversOpen = false, onMovers, open: openSymbol = null, onPopOut, popped = [] }: { live: LiveState; moversOpen?: boolean; onMovers?: () => void; open?: { symbol: string; n: number } | null; onPopOut?: (symbol: string, levels?: Levels, swing?: boolean) => void; popped?: string[] }) {
   const [detailsRef, stickTop] = useStickyTop();
   const [mode, setMode] = useState<Mode>("auto");
   const [pane, setPane] = useState<Pane>("trades");
@@ -244,7 +248,7 @@ export function Trade({ live, moversOpen = false, onMovers, open: openSymbol = n
 
   const visible = mode === "real" ? (pane === "trades" ? [...(status === "Closed" ? [] : heldShown.map((h) => h.symbol)), ...realClosed.flatMap(([, rows]) => rows.map((t) => t.symbol))] : held.map((h) => h.symbol))
     : pane === "trades" ? [...open.map((r) => r.symbol), ...closed.flatMap(([, rows]) => rows.map((r) => r.symbol))]
-    : [...shown.map((i) => i.symbol), ...picks.slice(0, 4).map((p) => p.symbol)];
+    : [...shown.map((i) => i.symbol), ...picks.slice(0, LONG_SHOWN).map((p) => p.symbol)];
   const first = visible[0] ?? null;
   const inList = symbol !== null && visible.includes(symbol);
   useEffect(() => {
@@ -432,7 +436,7 @@ export function Trade({ live, moversOpen = false, onMovers, open: openSymbol = n
       {picks.length > 0 && (
         <>
           <h3 className="tr-day" ref={longRef} id="long-term">Long-term to buy and hold</h3>
-          <ul className="plain">{picks.slice(0, 10).map((p) => (
+          <ul className="plain">{picks.slice(0, LONG_SHOWN).map((p) => (
             <Row key={p.symbol} symbol={p.symbol} selected={symbol === p.symbol} onPick={() => pick(p.symbol)} left={<span className="lbl">{longterm?.etfs.includes(p) ? "ETF" : "Stock"}</span>}
               sub={longSub(p)} right={<span title="Quality score out of 100"><b className="num up">{p.score}</b></span>} />
           ))}</ul>
@@ -510,7 +514,16 @@ export function Trade({ live, moversOpen = false, onMovers, open: openSymbol = n
         </div>
         <div className="tr-details" ref={detailsRef} style={{ top: stickTop }}>
           {!symbol && <p className="card lbl">Pick a trade or idea to see its chart and details here.</p>}
-          {symbol && <PositionStrip symbol={symbol} holdings={live.portfolio?.positions ?? []} practice={paper?.open ?? []} autopilot={autopilot?.account?.open ?? []} accountNames={acctNames} />}
+          {symbol && (
+            <div className="tr-topline">
+              <PositionStrip symbol={symbol} holdings={live.portfolio?.positions ?? []} practice={paper?.open ?? []} autopilot={autopilot?.account?.open ?? []} accountNames={acctNames} />
+              {onPopOut && (
+                <button type="button" className="tr-expand" onClick={() => onPopOut(symbol, selection?.levels, selection?.swing)} aria-label={popped.includes(symbol) ? `Show the ${symbol} window` : `Open ${symbol} in its own window`} title={popped.includes(symbol) ? `Show the ${symbol} window` : "Open in its own window you can move, resize or minimize, to compare with others"}>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14 4h6v6M20 4l-7.5 7.5M10 20H4v-6M4 20l7.5-7.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                </button>
+              )}
+            </div>
+          )}
           {symbol && selection && <FactsCard s={selection} />}
           {symbol && <SymbolDetails key={symbol} symbol={symbol} levels={selection?.levels} swing={selection?.swing} actions={actions} onChange={() => setNonce((n) => n + 1)} />}
         </div>
